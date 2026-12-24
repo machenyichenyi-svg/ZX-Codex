@@ -7,6 +7,7 @@ export interface Store {
   type: "file" | "browser"
   name: string
   read(): Promise<string>
+  permit?(): Promise<boolean>
   write(next: string, expected: string): Promise<void>
 }
 export type Session = {
@@ -16,6 +17,7 @@ export type Session = {
   book: Book
 }
 export const LIMIT = 48000000
+const writeDenied = "本次未保存。请重试并允许编辑文件。若无法授权，请先复制未保存的内容，再用独立的 Edge 或 Chrome 窗口打开可写的档案副本。"
 export const conflict = "档案已被别处修改，本次未覆盖。请先复制未保存的内容，锁定后重新打开。"
 export const sizeError = "档案超过 48 MB，请先导出备份、精简记录后再试。"
 
@@ -40,6 +42,7 @@ export function safeMessage(e: unknown, otherwise: string) {
     e instanceof Error &&
     [
       conflict,
+      writeDenied,
       sizeError,
       "所选文件已有内容，请换一个新文件名。",
       "这个浏览器已建档，请直接解锁。",
@@ -75,13 +78,22 @@ export async function readVault(store: Store, password: string): Promise<Session
   return { store, book: parseBook(opened.data), key: opened.key, raw }
 }
 export async function persist(session: Session, book: Book, key = session.key): Promise<Session> {
+  // 在用户点击保存时申请写权限，不让加密等待消耗浏览器的用户操作时限。
+  if (session.store?.permit && !(await session.store.permit().catch(() => false)))
+    throw Error(writeDenied)
   const plain = JSON.stringify(book)
   parseBook(plain)
   if (!session.store) return { ...session, book }
   if (!key) throw Error("请先解锁")
   const raw = await seal(plain, key)
   checkParcel(raw)
-  await session.store.write(raw, session.raw)
+  try {
+    await session.store.write(raw, session.raw)
+  } catch (e) {
+    if (session.store.type === "file" && e instanceof Error && e.name === "NotAllowedError")
+      throw Error(writeDenied)
+    throw e
+  }
   return { store: session.store, book, key, raw }
 }
 

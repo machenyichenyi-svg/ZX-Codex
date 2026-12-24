@@ -129,7 +129,7 @@ export function Settings() {
               </h3>
               <p>
                 {storage === "file"
-                  ? "确认保存后直接写入「" + fileLabel + "」。请另外保留备份。"
+                  ? "保存时需允许编辑「" + fileLabel + "」。请另外保留备份。"
                   : secret && isPhoneApp
                     ? "仅保存在当前应用中。清理应用或卸载前请另存一份加密备份。"
                     : secret

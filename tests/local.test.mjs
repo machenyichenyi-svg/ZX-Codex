@@ -36,6 +36,30 @@ function file(value = "") {
   return fileStore(handle)
 }
 
+test("打开档案只读，保存被拒或取消不写入，再次授权可保存", async () => {
+  const original = file()
+  await newVault(original, password)
+  const raw = await original.read()
+  let requests = 0
+  const store = {
+    ...original,
+    async permit() {
+      requests++
+      if (requests === 2) throw new DOMException("取消", "AbortError")
+      return requests === 3
+    },
+  }
+  const session = await readVault(store, password)
+  assert.equal(requests, 0)
+  const book = { ...session.book, profile: { name: "测试用户" } }
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(persist(session, book), /未保存/)
+    assert.equal(await original.read(), raw)
+  }
+  await persist(session, book)
+  assert.deepEqual((await readVault(original, password)).book, book)
+})
+
 test("首次建档为空，修改能在重开后还原，文件没有明文随笔", async () => {
   const store = file()
   const session = await newVault(store, password)

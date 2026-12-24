@@ -79,10 +79,6 @@ function Gate({ last, start }: { last: Store | null; start: (s: Session) => void
         const st = mode === "newfile" ? await pickNew() : browserStore
         start(await newVault(st, password))
       } else if (store) {
-        if ("permit" in store && typeof store.permit === "function" && !(await store.permit())) {
-          issue("需要允许读写，才能把之后的修改保存在选定文件里。")
-          return
-        }
         start(await readVault(store, password))
       }
     } catch (e) {
@@ -181,7 +177,7 @@ function Gate({ last, start }: { last: Store | null; start: (s: Session) => void
                     ? "档案仅保存在此设备的应用内，卸载前请另存备份。"
                     : "只存于当前浏览器与地址。清理浏览器数据、移动网页或退出隐私窗口可能导致记录丢失。"
                 : store?.type === "file"
-                  ? "文件会保存新的修改。请用副本试用。"
+                  ? "解锁查看只需读取权限。保存修改时，请在浏览器中允许编辑此文件。"
                   : "输入本机的档案密码。"}
             </p>
             {mode === "unlock" && (
