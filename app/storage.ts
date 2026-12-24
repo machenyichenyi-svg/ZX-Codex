@@ -37,7 +37,9 @@ export function checkParcel(raw: string) {
   )
     throw Error("无法识别知行档案。")
 }
+class ArchiveError extends Error {}
 export function safeMessage(e: unknown, otherwise: string) {
+  if (e instanceof ArchiveError) return e.message
   if (
     e instanceof Error &&
     [
@@ -72,10 +74,29 @@ export async function newVault(
   return { store, key, raw, book }
 }
 export async function readVault(store: Store, password: string): Promise<Session> {
-  const raw = await store.read()
-  checkParcel(raw)
-  const opened = await unlock(raw, password)
-  return { store, book: parseBook(opened.data), key: opened.key, raw }
+  const raw = await store.read().catch(e => {
+    throw new ArchiveError(safeMessage(e, "未能读取档案。请重新选择文件或检查浏览器存储权限。"))
+  })
+  return { store, raw, ...(await openArchive(raw, password)) }
+}
+
+export async function openArchive(raw: string, password: string) {
+  try {
+    checkParcel(raw)
+  } catch (e) {
+    if (raw.length > LIMIT) throw new ArchiveError(sizeError)
+    throw new ArchiveError(e instanceof SyntaxError
+      ? "文件不是完整的 JSON。请从原网站重新下载备份。"
+      : "未识别为知行 ZX-1 加密档案。请核对导出类型和版本，保留原文件。")
+  }
+  const opened = await unlock(raw, password).catch(() => {
+    throw new ArchiveError("无法解密：密码不匹配或文件内容受损。网站备份请用导出时设置的备份密码。")
+  })
+  try {
+    return { book: parseBook(opened.data), key: opened.key }
+  } catch {
+    throw new ArchiveError("已解密，但档案版本或记录格式与本地版不兼容。请保留原件，无需重试密码。")
+  }
 }
 export async function persist(session: Session, book: Book, key = session.key): Promise<Session> {
   // 在用户点击保存时申请写权限，不让加密等待消耗浏览器的用户操作时限。

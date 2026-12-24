@@ -10,9 +10,9 @@ import {
   ShieldCheck,
   UserRoundPen,
 } from "lucide-react"
-import { Book, parseBook, today } from "./model"
-import { LIMIT, checkParcel } from "./storage"
-import { derive, seal, unlock } from "./vault"
+import { Book, today } from "./model"
+import { LIMIT, openArchive, safeMessage, sizeError } from "./storage"
+import { derive, seal } from "./vault"
 import { useApp, Modal } from "./ui"
 type Mode = "main" | "protect" | "export" | "import"
 export function Settings() {
@@ -70,11 +70,10 @@ export function Settings() {
       }
       if (mode === "import") {
         if (!incoming) {
-          if (!file || file.size > LIMIT) throw Error()
+          if (!file) throw Error()
+          if (file.size > LIMIT) throw Error(sizeError)
           const raw = await file.text()
-          checkParcel(raw)
-          const b = parseBook((await unlock(raw, pw)).data)
-          stage(b)
+          stage((await openArchive(raw, pw)).book)
           password("")
         } else if (sure) {
           if (
@@ -94,10 +93,10 @@ export function Settings() {
       if (mode === "protect") {
         if (await save(book, "已启用档案密码", await derive(pw))) pop(null)
       }
-    } catch {
+    } catch (e) {
       fault(
         mode === "import"
-          ? "无法读取备份。请检查文件、版本和备份密码，现有记录没有变动。"
+          ? safeMessage(e, "无法读取备份。请重新选择文件，现有记录没有变动。")
           : "未能完成操作。若取消了文件选择，请重新导出。",
       )
     } finally {

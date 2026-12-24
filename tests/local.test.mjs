@@ -69,8 +69,21 @@ test("首次建档为空，修改能在重开后还原，文件没有明文随�
   assert.equal((await store.read()).includes(form.text), false)
   const opened = await readVault(store, password)
   assert.deepEqual(updated.book, opened.book)
-  await assert.rejects(() => readVault(store, "wrong password"))
+  await assert.rejects(() => readVault(store, "wrong password"), /无法解密/)
   await assert.rejects(() => newVault(store, password), /已有内容/)
+})
+
+test("网站备份：区分读取、格式、解密后的兼容问题，正确密码可打开旧样例", async () => {
+  const blocked = { ...file(), read: async () => { throw Error("private") } }
+  await assert.rejects(readVault(blocked, password), /未能读取/)
+  await assert.rejects(readVault(file("{"), password), /JSON/)
+  await assert.rejects(readVault(file("{}"), password), /ZX-1/)
+  const key = await derive(password)
+  const other = file(await seal('{"schema":2}', key))
+  await assert.rejects(readVault(other, password), /已解密/)
+  const sample = preview(now)
+  const backup = file(await seal(JSON.stringify(sample), key))
+  assert.deepEqual((await readVault(backup, password)).book, sample)
 })
 test("拒绝原始明文、空密码，以及另一窗口已更新的文件", async () => {
   const store = file()

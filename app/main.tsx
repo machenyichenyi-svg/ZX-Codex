@@ -177,7 +177,7 @@ function Gate({ last, start }: { last: Store | null; start: (s: Session) => void
                     ? "档案仅保存在此设备的应用内，卸载前请另存备份。"
                     : "只存于当前浏览器与地址。清理浏览器数据、移动网页或退出隐私窗口可能导致记录丢失。"
                 : store?.type === "file"
-                  ? "解锁查看只需读取权限。保存修改时，请在浏览器中允许编辑此文件。"
+                  ? "网站下载的备份，请输入导出时设置的备份密码，不一定是网站登录密码。建议打开副本，保存修改会写入所选文件。"
                   : "输入本机的档案密码。"}
             </p>
             {mode === "unlock" && (
@@ -188,7 +188,7 @@ function Gate({ last, start }: { last: Store | null; start: (s: Session) => void
             )}
             <form className="entry-form" onSubmit={enter}>
               <label>
-                {creating ? "设置档案密码" : "档案密码"}
+                {creating ? "设置档案密码" : store?.type === "file" ? "档案密码或备份密码" : "档案密码"}
                 <input
                   type="password"
                   autoFocus
