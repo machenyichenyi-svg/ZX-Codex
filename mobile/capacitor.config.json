@@ -1,0 +1,8 @@
+{
+  "appId": "dev.local.zhixingjournal",
+  "appName": "知行档案",
+  "webDir": "www",
+  "loggingBehavior": "none",
+  "android": { "allowMixedContent": false, "backgroundColor": "#0e1014" },
+  "ios": { "backgroundColor": "#0e1014", "contentInset": "never" }
+}

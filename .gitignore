@@ -1,0 +1,14 @@
+node_modules/
+知行.html
+dist/
+.tmp/
+*.log
+*.env*
+*.zx.json
+*备份*.json
+*档案*.json
+*.db
+*.sqlite*
+*.pdf
+.DS_Store
+

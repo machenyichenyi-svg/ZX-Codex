@@ -1,0 +1,31 @@
+{
+  "name": "zhixing-local",
+  "version": "1.0.0",
+  "private": true,
+  "description": "知行 · 本地加密个人档案",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "node --test",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm test && npm run build",
+    "android": "npm --prefix mobile run android",
+    "ios": "npm --prefix mobile run ios"
+  },
+  "dependencies": {
+    "lucide-react": "1.31.0",
+    "react": "19.2.6",
+    "react-dom": "19.2.6"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "esbuild": "0.28.0",
+    "fake-indexeddb": "6.2.4",
+    "typescript": "5.9.3"
+  }
+}

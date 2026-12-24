@@ -1,0 +1,196 @@
+// 两种持久化方式共用同一个加密格式。这里永远不接收密码或明文档案。
+import type { Book } from "./model"
+import { parseBook } from "./model.ts"
+import { type Key, derive, seal, unlock } from "./vault.ts"
+
+export interface Store {
+  type: "file" | "browser"
+  name: string
+  read(): Promise<string>
+  write(next: string, expected: string): Promise<void>
+}
+export type Session = {
+  store: Store | null
+  key: Key | null
+  raw: string
+  book: Book
+}
+export const LIMIT = 48000000
+export const conflict = "档案已被别处修改，本次未覆盖。请先复制未保存的内容，锁定后重新打开。"
+export const sizeError = "档案超过 48 MB，请先导出备份、精简记录后再试。"
+
+export function checkParcel(raw: string) {
+  if (raw.length > LIMIT) throw Error(sizeError)
+  const x = JSON.parse(raw)
+  if (
+    !x ||
+    x.format !== "ZX-1" ||
+    typeof x.salt !== "string" ||
+    x.salt.length !== 24 ||
+    typeof x.iv !== "string" ||
+    x.iv.length !== 16 ||
+    typeof x.cipher !== "string" ||
+    x.cipher.length < 24 ||
+    Object.keys(x).length !== 4
+  )
+    throw Error("无法识别知行档案。")
+}
+export function safeMessage(e: unknown, otherwise: string) {
+  if (
+    e instanceof Error &&
+    [
+      conflict,
+      sizeError,
+      "所选文件已有内容，请换一个新文件名。",
+      "这个浏览器已建档，请直接解锁。",
+    ].includes(e.message)
+  )
+    return e.message
+  if (e instanceof Error && e.name === "QuotaExceededError")
+    return "本机存储空间不足。请先导出备份，再检查剩余空间。"
+  return otherwise
+}
+export async function newVault(
+  store: Store,
+  password: string,
+  profile: Book["profile"] = {},
+): Promise<Session> {
+  if (password.length < 10 || !password.trim()) throw Error("密码至少需要 10 个字符。")
+  if (await store.read())
+    throw Error(
+      store.type === "file"
+        ? "所选文件已有内容，请换一个新文件名。"
+        : "这个浏览器已建档，请直接解锁。",
+    )
+  const book: Book = { schema: 1, profile, rows: [] }
+  const key = await derive(password)
+  const raw = await seal(JSON.stringify(book), key)
+  await store.write(raw, "")
+  return { store, key, raw, book }
+}
+export async function readVault(store: Store, password: string): Promise<Session> {
+  const raw = await store.read()
+  checkParcel(raw)
+  const opened = await unlock(raw, password)
+  return { store, book: parseBook(opened.data), key: opened.key, raw }
+}
+export async function persist(session: Session, book: Book, key = session.key): Promise<Session> {
+  const plain = JSON.stringify(book)
+  parseBook(plain)
+  if (!session.store) return { ...session, book }
+  if (!key) throw Error("请先解锁")
+  const raw = await seal(plain, key)
+  checkParcel(raw)
+  await session.store.write(raw, session.raw)
+  return { store: session.store, book, key, raw }
+}
+
+// Chromium 的用户授权文件接口。保存前先锁定写入，再与打开时的密文进行比较。
+type Writer = {
+  write: (v: string) => Promise<void>
+  close: () => Promise<void>
+  abort: () => Promise<void>
+}
+export type Handle = {
+  name: string
+  getFile(): Promise<File>
+  createWritable(options?: { mode: "exclusive" }): Promise<Writer>
+  requestPermission?(options: { mode: "readwrite" }): Promise<PermissionState>
+}
+type PickerOptions = {
+  types: { description: string; accept: Record<string, string[]> }[]
+  suggestedName?: string
+}
+type Pickers = {
+  showSaveFilePicker?: (opts: PickerOptions) => Promise<Handle>
+  showOpenFilePicker?: (opts: PickerOptions) => Promise<Handle[]>
+}
+const pick = globalThis as unknown as Pickers
+export function canPick() {
+  return !!(pick.showOpenFilePicker && pick.showSaveFilePicker)
+}
+const types = [{ description: "知行加密档案", accept: { "application/json": [".json"] } }]
+export async function pickNew() {
+  const handle = await pick.showSaveFilePicker!({ types, suggestedName: "我的知行档案.zx.json" })
+  return fileStore(handle)
+}
+export async function pickExisting() {
+  const [handle] = await pick.showOpenFilePicker!({ types })
+  return fileStore(handle)
+}
+export function fileStore(handle: Handle) {
+  const read = async () => {
+    const file = await handle.getFile()
+    if (file.size > LIMIT) throw Error(sizeError)
+    return file.text()
+  }
+  return {
+    type: "file" as const,
+    name: handle.name,
+    read,
+    async permit() {
+      return (
+        !handle.requestPermission ||
+        (await handle.requestPermission({ mode: "readwrite" })) === "granted"
+      )
+    },
+    async write(next: string, expected: string) {
+      checkParcel(next)
+      const out = await handle.createWritable({ mode: "exclusive" })
+      try {
+        if ((await read()) !== expected) throw Error(conflict)
+        await out.write(next)
+        await out.close()
+      } catch (e) {
+        await out.abort().catch(() => {})
+        throw e
+      }
+    },
+  }
+}
+
+// 可选的单浏览器档案。在一个 IndexedDB 读写事务中检查版本并写入。
+function database(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("zhixing.personal.local.v1", 1)
+    req.onupgradeneeded = () => req.result.createObjectStore("book")
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
+    req.onblocked = () => reject(Error("数据库忙"))
+  })
+}
+async function access(change?: { next: string; expected: string }): Promise<string> {
+  const db = await database()
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      const tx = db.transaction("book", change ? "readwrite" : "readonly")
+      const obj = tx.objectStore("book")
+      const get = obj.get("single")
+      let raw = "",
+        stale = false
+      get.onsuccess = () => {
+        raw = get.result ?? ""
+        if (!change) return
+        if (raw !== change.expected) {
+          stale = true
+          tx.abort()
+          return
+        }
+        obj.put(change.next, "single")
+      }
+      tx.onabort = () => reject(stale ? Error(conflict) : tx.error)
+      tx.oncomplete = () => resolve(raw)
+    })
+  } finally {
+    db.close()
+  }
+}
+export const browserStore: Store = {
+  type: "browser",
+  name: "此浏览器的本地档案",
+  read: () => access(),
+  async write(next, expected) {
+    checkParcel(next)
+    await access({ next, expected })
+  },
+}

@@ -1,0 +1,358 @@
+import { useState, useRef, useEffect, useCallback } from "react"
+import { TrainingWeek } from "./training-ui"
+import {
+  LayoutDashboard,
+  PanelLeft,
+  History,
+  Search,
+  Menu,
+  Settings,
+  LockKeyhole,
+  NotebookPen,
+  Wallet,
+  HeartPulse,
+  UsersRound,
+  Layers3,
+  BookOpenCheck,
+  Plus,
+  CheckCircle2,
+  Ellipsis,
+  Target,
+  ScanText,
+} from "lucide-react"
+import { type Book, type Field, type Kind, type Item, today, draft, insert } from "./model"
+import type { Key } from "./vault"
+import { State, pages, Quick, Find, Day, verbs, type Page, type Layer } from "./ui"
+import { Capture } from "./capture"
+import { type Session, persist, safeMessage } from "./storage"
+import { APP_NAME, LOCK_MINUTES, isPhoneApp } from "./config"
+import { AchievementEditor } from "./progress-ui"
+import { Home, Stream } from "./home"
+import { Profile, Editor, Detail } from "./forms"
+import { Goals, People, Skills, Resume, HealthMoney } from "./sections"
+import { Settings as Preferences } from "./settings"
+const sets: [string, Page[]][] = [
+  ["", ["home", "stream"]],
+  ["个人档案", ["body", "money", "note", "person", "skill"]],
+  ["成长与规划", ["review", "goal"]],
+]
+const glyph = {
+  home: LayoutDashboard,
+  stream: History,
+  body: HeartPulse,
+  money: Wallet,
+  note: NotebookPen,
+  person: UsersRound,
+  skill: Layers3,
+  review: BookOpenCheck,
+  goal: Target,
+}
+const hashPage = () => (Object.keys(pages).find((k) => location.hash === "#" + k) as Page) || "home"
+export default function Journal({ initial, leave }: { initial: Session; leave: () => void }) {
+  const [session, update] = useState(initial)
+  const book = session.book,
+    demo = !session.store
+  const [busy, working] = useState(false),
+    [error, fault] = useState("")
+  const [notice, notify] = useState(""),
+    [page, nav] = useState<Page>(hashPage),
+    [layer, put] = useState<Layer | null>(null),
+    [hide, hidden] = useState(true),
+    [collapsed, collapse] = useState(false),
+    [drawer, show] = useState(false),
+    [now, stamp] = useState(() => today())
+  const wait = useRef(false),
+    idle = useRef(Date.now())
+  const pop = (x: Layer | null) => {
+    if (wait.current) return
+    show(false)
+    fault("")
+    put(x)
+  }
+  const lock = useCallback(() => {
+    if (!wait.current) leave()
+  }, [leave])
+  useEffect(() => {
+    const onRoute = () => {
+      nav(hashPage())
+      show(false)
+      window.scrollTo(0, 0)
+      if (location.hash === "#capture") {
+        put({ type: "capture" })
+        history.replaceState(null, "", location.href.split("#")[0])
+      } else put(null)
+    }
+    onRoute()
+    window.addEventListener("hashchange", onRoute)
+    return () => window.removeEventListener("hashchange", onRoute)
+  }, [])
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => notify(""), 2600)
+    return () => clearTimeout(timer)
+  }, [notice])
+  useEffect(() => {
+    function checkIdle() {
+      if (Date.now() - idle.current >= LOCK_MINUTES * 60000) {
+        lock()
+        return true
+      }
+      return false
+    }
+    const heartbeat = () => {
+      if (!checkIdle()) idle.current = Date.now()
+    }
+    const close = () => {
+      hidden(true)
+      leave()
+    }
+    const refresh = () => {
+      stamp(today())
+      checkIdle()
+    }
+    const shortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault()
+        if (!layer) pop({ type: "search" })
+      }
+      if (e.key === "Escape") show(false)
+    }
+    const events = ["keydown", "pointerdown", "mousemove", "touchstart", "scroll"]
+    events.forEach((t) => window.addEventListener(t, heartbeat, { passive: true }))
+    window.addEventListener("keydown", shortcut)
+    window.addEventListener("pagehide", close)
+    document.addEventListener("visibilitychange", refresh)
+    const timer = setInterval(refresh, 5000)
+    return () => {
+      events.forEach((t) => window.removeEventListener(t, heartbeat))
+      window.removeEventListener("keydown", shortcut)
+      window.removeEventListener("pagehide", close)
+      document.removeEventListener("visibilitychange", refresh)
+      clearInterval(timer)
+    }
+  }, [layer, lock, leave])
+  const save = async (b: Book, msg = "已保存", pass: Key | null = session.key) => {
+    if (wait.current) return false
+    wait.current = true
+    working(true)
+    fault("")
+    try {
+      const latest = await persist(session, b, pass)
+      update(latest)
+      notify(demo ? "已更新示例，退出后清空" : msg)
+      idle.current = Date.now()
+      return true
+    } catch (e) {
+      fault(safeMessage(e, "未能保存。请检查写入权限与磁盘空间，复制未保存的内容后重试。"))
+      return false
+    } finally {
+      working(false)
+      wait.current = false
+    }
+  }
+  const go = (p: Page) => {
+    if (wait.current) return
+    pop(null)
+    nav(p)
+    location.hash = p
+    window.scrollTo(0, 0)
+  }
+  const edit = (v: Item) => pop({ type: "edit", draft: v })
+  const add = (kind: Kind, init: Field = {}, day = now) => edit(draft(kind, day, init))
+  const view = (r: Item) => pop({ type: "detail", id: r.id })
+  const mask = () => hidden(!hide)
+  const toggle = (r: Item) => {
+    save(
+      insert(book, { ...r, doneOn: r.doneOn ? "" : now }, [], now),
+      r.doneOn ? "已移回待办" : "已完成计划",
+    )
+  }
+  const chosen = layer?.id ? book.rows.find((r) => r.id === layer.id) : undefined
+  const all = page === "home" || page === "stream"
+  return (
+    <State.Provider
+      value={{
+        book,
+        go,
+        pop,
+        add,
+        edit,
+        view,
+        save,
+        toggle,
+        hide,
+        mask,
+        busy,
+        secret: !demo,
+        lock,
+        storage: session.store?.type || "demo",
+        fileLabel: session.store?.name || "",
+        now,
+        error,
+      }}
+    >
+      <div className={"shell" + (collapsed ? " collapsed" : "") + (drawer ? " drawer" : "")}>
+        {drawer && <button aria-label="关闭侧栏" className="veil" onClick={() => show(false)} />}
+        <aside>
+          <button className="brand" onClick={() => go("home")}>
+            <img alt="" src="/favicon.svg" />
+            <span>{APP_NAME}</span>
+          </button>
+          <nav>
+            {sets.map(([name, links]) => (
+              <div className="navset" key={name}>
+                {name && <small>{name}</small>}
+                {links.map((k) => {
+                  const Icon = glyph[k]
+                  return (
+                    <button
+                      key={k}
+                      className={"navitem" + (page === k ? " current" : "")}
+                      onClick={() => go(k)}
+                      aria-current={page === k ? "page" : undefined}
+                      title={pages[k]}
+                    >
+                      <Icon size={20} strokeWidth={1.8} />
+                      <span>{pages[k]}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            ))}
+          </nav>
+          <div className="side-end">
+            <button className="navitem" onClick={lock} title={demo ? "退出示例" : "锁定档案"}>
+              <LockKeyhole size={19} />
+              <span>{demo ? "退出示例" : "锁定档案"}</span>
+            </button>
+            <button
+              className="navitem"
+              title="设置与备份"
+              onClick={() => pop({ type: "settings" })}
+            >
+              <Settings size={20} />
+              <span>设置与备份</span>
+            </button>
+            <button
+              className="account"
+              title="编辑个人档案"
+              onClick={() => pop({ type: "profile" })}
+            >
+              <div className="portrait">
+                {(book.profile.nick || book.profile.name || "我").slice(-1)}
+              </div>
+              <div>
+                <b>{book.profile.name || "我的档案"}</b>
+                <small>
+                  {demo
+                    ? "体验示例"
+                    : session.store?.type === "file"
+                      ? "本地文件"
+                      : isPhoneApp
+                        ? "本机档案"
+                        : "浏览器档案"}
+                </small>
+              </div>
+              <Ellipsis size={19} />
+            </button>
+          </div>
+        </aside>
+        <main>
+          <header>
+            <div className="header-inner">
+              <div className="head-left">
+                <button
+                  aria-label="切换侧栏"
+                  className="ghost desktop"
+                  onClick={() => collapse(!collapsed)}
+                >
+                  <PanelLeft size={20} />
+                </button>
+                <button className="ghost mobile" aria-label="打开导航" onClick={() => show(true)}>
+                  <Menu size={22} />
+                </button>
+                <span className="vert" />
+                <h2>{pages[page]}</h2>
+              </div>
+              <div className="tools">
+                <button
+                  className="qsearch"
+                  onClick={() => pop({ type: "search" })}
+                  aria-label="搜索档案"
+                >
+                  <Search size={17} />
+                  <span>搜索档案</span>
+                  <kbd>Ctrl K</kbd>
+                </button>
+                <button className="privacy" title={demo ? "退出示例" : "锁定档案"} onClick={lock}>
+                  <LockKeyhole size={17} />
+                  <span>{demo ? "退出示例" : "锁定档案"}</span>
+                </button>
+                <button
+                  className="outline create"
+                  aria-label={all ? "新建记录" : verbs[page as Kind]}
+                  onClick={() => (all ? pop({ type: "create" }) : add(page as Kind))}
+                >
+                  <Plus size={19} strokeWidth={2.2} />
+                  <span>{all ? "新建记录" : verbs[page as Kind]}</span>
+                  <span className="short">{all ? "记录" : "新增"}</span>
+                </button>
+                <button className="primary open-capture" onClick={() => pop({ type: "capture" })}>
+                  <ScanText size={17} />
+                  长文录入
+                </button>
+              </div>
+            </div>
+          </header>
+          <div className="body">
+            {demo && (
+              <div className="demo-bar">
+                <span>示例档案 · 退出后清空，请勿填写真实隐私</span>
+                <button className="more" onClick={lock}>
+                  退出示例
+                </button>
+              </div>
+            )}
+            {error && !layer && (
+              <p className="error" role="alert">
+                {error}
+              </p>
+            )}
+            {page === "home" ? (
+              <Home />
+            ) : page === "stream" ? (
+              <Stream />
+            ) : page === "note" || page === "review" ? (
+              <Stream key={page} kind={page} />
+            ) : page === "body" || page === "money" ? (
+              <HealthMoney key={page} kind={page} />
+            ) : page === "goal" ? (
+              <Goals />
+            ) : page === "person" ? (
+              <People />
+            ) : (
+              <Skills />
+            )}
+          </div>
+        </main>
+        {notice && (
+          <div className="toast" role="status">
+            <CheckCircle2 size={19} />
+            {notice}
+          </div>
+        )}
+      </div>
+      {layer?.type === "achievement" && <AchievementEditor />}
+      {layer?.type === "capture" && <Capture />}
+      {layer?.type === "training" && chosen && <TrainingWeek goal={chosen} />}
+      {layer?.type === "create" && <Quick day={layer.day} />}
+      {layer?.type === "search" && <Find />}
+      {layer?.type === "profile" && <Profile />}
+      {layer?.type === "day" && <Day day={layer.day!} />}
+      {layer?.type === "resume" && <Resume />}
+      {layer?.type === "settings" && <Preferences />}
+      {layer?.type === "detail" && chosen && <Detail key={chosen.id} r={chosen} />}
+      {layer?.type === "edit" && layer.draft && <Editor original={layer.draft} />}
+    </State.Provider>
+  )
+}
