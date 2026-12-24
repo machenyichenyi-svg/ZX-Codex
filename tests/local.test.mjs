@@ -174,6 +174,29 @@ test("教程长文实例可直接录入，目标不覆盖实测，支出不覆�
   assert.equal(data.rows.find((r) => r.kind === "task").day, "2026-12-25")
 })
 
+test("旧备份导入浏览器：补齐缺省文字、保留关联和扩展字段，不覆盖原件或已有档案", async () => {
+  const { importBackup } = await import("../app/storage.ts")
+  const sample = preview(now)
+  const old = structuredClone(sample)
+  old.rows[0].legacyNote = "旧备注"
+  delete old.rows[0].text
+  const key = await derive(password)
+  const raw = await seal(JSON.stringify(old), key)
+  const backup = new File([raw], "sample.json")
+  const target = file()
+  await assert.rejects(importBackup(backup, "wrong", target), /无法解密/)
+  const bad = new File([await seal('{"schema":2}', key)], "other.json")
+  await assert.rejects(importBackup(bad, password, target), /已解密/)
+  assert.equal(await target.read(), "")
+  await importBackup(backup, password, target)
+  old.rows[0].text = ""
+  assert.deepEqual((await readVault(target, password)).book, old)
+  assert.equal(await backup.text(), raw)
+  const saved = await target.read()
+  await assert.rejects(importBackup(backup, password, target), /已建档/)
+  assert.equal(await target.read(), saved)
+})
+
 test("浏览器存储跨会话保持加密，并拦截第二个页面过期的修改", async () => {
   await import("fake-indexeddb/auto")
   const { browserStore } = await import("../app/storage.ts")

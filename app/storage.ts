@@ -80,7 +80,7 @@ export async function readVault(store: Store, password: string): Promise<Session
   return { store, raw, ...(await openArchive(raw, password)) }
 }
 
-export async function openArchive(raw: string, password: string) {
+export async function openArchive(raw: string, password: string, fillMissingText = false) {
   try {
     checkParcel(raw)
   } catch (e) {
@@ -93,10 +93,31 @@ export async function openArchive(raw: string, password: string) {
     throw new ArchiveError("无法解密：密码不匹配或文件内容受损。网站备份请用导出时设置的备份密码。")
   })
   try {
-    return { book: parseBook(opened.data), key: opened.key }
+    let data = opened.data
+    if (fillMissingText) {
+      const source = JSON.parse(data)
+      if (source?.schema === 1 && Array.isArray(source.rows)) {
+        for (const row of source.rows) {
+          if (!Object.hasOwn(row, "text")) row.text = ""
+        }
+        data = JSON.stringify(source)
+      }
+    }
+    return { book: parseBook(data), key: opened.key }
   } catch {
     throw new ArchiveError("已解密，但档案版本或记录格式与本地版不兼容。请保留原件，无需重试密码。")
   }
+}
+
+// 只从用户选择的文件读取。写入时再次要求目标为空，防止另一窗口刚刚建档。
+export async function importBackup(file: File, password: string, target: Store = browserStore): Promise<Session> {
+  if (file.size > LIMIT) throw Error(sizeError)
+  if (await target.read()) throw Error("这个浏览器已建档，请直接解锁。")
+  const { book, key } = await openArchive(await file.text(), password, true)
+  const raw = await seal(JSON.stringify(book), key)
+  checkParcel(raw)
+  await target.write(raw, "")
+  return { store: target, book, key, raw }
 }
 export async function persist(session: Session, book: Book, key = session.key): Promise<Session> {
   // 在用户点击保存时申请写权限，不让加密等待消耗浏览器的用户操作时限。

@@ -20,15 +20,26 @@ import {
   pickNew,
   pickExisting,
   newVault,
+  importBackup,
   readVault,
   browserStore,
   safeMessage,
 } from "./storage"
 
-type Choice = "start" | "newfile" | "newbrowser" | "unlock"
+const quickKey = "zhixing.quickBrowser"
+function quickStore() {
+  try {
+    return localStorage.getItem(quickKey) === "yes" ? browserStore : null
+  } catch {
+    return null
+  }
+}
+type Choice = "start" | "newfile" | "newbrowser" | "unlock" | "import"
 function Gate({ last, start }: { last: Store | null; start: (s: Session) => void }) {
   const [store, select] = useState<Store | null>(last)
   const [mode, go] = useState<Choice>(last ? "unlock" : "start")
+  const [backup, setBackup] = useState<File>()
+  const importing = mode === "import"
   const [password, pw] = useState(""),
     [repeat, pw2] = useState(""),
     [busy, work] = useState(false),
@@ -37,6 +48,7 @@ function Gate({ last, start }: { last: Store | null; start: (s: Session) => void
     cryptoOK = !!globalThis.crypto?.subtle
   const creating = mode === "newfile" || mode === "newbrowser"
   function reset(m: Choice) {
+    setBackup(undefined)
     issue("")
     pw("")
     pw2("")
@@ -75,7 +87,15 @@ function Gate({ last, start }: { last: Store | null; start: (s: Session) => void
     work(true)
     issue("")
     try {
-      if (creating) {
+      if (importing && backup) {
+        const session = await importBackup(backup, password)
+        try {
+          localStorage.setItem(quickKey, "yes")
+        } catch {
+          // 无法记住入口时仍可以手动选择浏览器档案。
+        }
+        start(session)
+      } else if (creating) {
         const st = mode === "newfile" ? await pickNew() : browserStore
         start(await newVault(st, password))
       } else if (store) {
@@ -86,7 +106,7 @@ function Gate({ last, start }: { last: Store | null; start: (s: Session) => void
         issue(
           safeMessage(
             e,
-            creating
+            importing ? "未能导入，请检查文件读取权限和浏览器存储空间。" : creating
               ? "未能创建。请换一个允许写入的文件夹和新文件名，或改用浏览器档案。"
               : "无法解锁。请检查文件和密码，确认文件未被移动或损坏。",
           ),
@@ -108,6 +128,11 @@ function Gate({ last, start }: { last: Store | null; start: (s: Session) => void
             <h1>打开我的档案</h1>
             <p>记录生活，回顾进展，安排下一步。</p>
             <div className="entry-actions">
+              {cryptoOK && !isPhoneApp && (
+                <button className="outline" disabled={busy} onClick={() => reset("import")}>
+                  <FolderOpen size={19} />从备份建立浏览器档案
+                </button>
+              )}
               {cryptoOK && file && (
                 <>
                   <button disabled={busy} className="primary" onClick={() => choose(false)}>
@@ -161,7 +186,7 @@ function Gate({ last, start }: { last: Store | null; start: (s: Session) => void
         ) : (
           <>
             <h1>
-              {creating
+              {importing ? "导入加密备份" : creating
                 ? mode === "newfile"
                   ? "新建档案文件"
                   : isPhoneApp
@@ -170,7 +195,9 @@ function Gate({ last, start }: { last: Store | null; start: (s: Session) => void
                 : "解锁档案"}
             </h1>
             <p>
-              {creating
+              {importing
+                ? "只在本机创建加密副本，不修改原文件或覆盖已有档案。下次在同一浏览器打开此网页，只需输入备份密码。清理浏览器数据前请导出新备份。"
+                : creating
                 ? mode === "newfile"
                   ? "设置密码后，请选择一个新的 JSON 文件。以后的修改会直接写进它。"
                   : isPhoneApp
@@ -187,8 +214,14 @@ function Gate({ last, start }: { last: Store | null; start: (s: Session) => void
               </div>
             )}
             <form className="entry-form" onSubmit={enter}>
+              {importing && (
+                <label>选择网站导出的 JSON 备份
+                  <input type="file" accept=".json,application/json" required disabled={busy}
+                    onChange={e => setBackup(e.target.files?.[0])} />
+                </label>
+              )}
               <label>
-                {creating ? "设置档案密码" : store?.type === "file" ? "档案密码或备份密码" : "档案密码"}
+                {importing ? "导出时设置的备份密码" : creating ? "设置档案密码" : store?.type === "file" ? "档案密码或备份密码" : "档案密码"}
                 <input
                   type="password"
                   autoFocus
@@ -219,7 +252,7 @@ function Gate({ last, start }: { last: Store | null; start: (s: Session) => void
               <button className="primary" disabled={busy}>
                 {busy
                   ? "处理中…"
-                  : mode === "newfile"
+                  : importing ? "导入并打开" : mode === "newfile"
                     ? "选择位置并创建"
                     : creating
                       ? isPhoneApp
@@ -232,6 +265,9 @@ function Gate({ last, start }: { last: Store | null; start: (s: Session) => void
                 disabled={busy}
                 type="button"
                 onClick={() => {
+                  if (store === browserStore) {
+                    try { localStorage.removeItem(quickKey) } catch {}
+                  }
                   select(null)
                   reset("start")
                 }}
@@ -258,7 +294,7 @@ function Gate({ last, start }: { last: Store | null; start: (s: Session) => void
 
 function App() {
   const [session, set] = useState<Session | null>(null)
-  const [last, remember] = useState<Store | null>(null)
+  const [last, remember] = useState<Store | null>(quickStore)
   return session ? (
     <Journal
       initial={session}
