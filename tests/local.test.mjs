@@ -10,6 +10,30 @@ import { preview } from "../app/demo.ts"
 const now = "2026-12-24"
 const fresh = () => ({ schema: 1, profile: {}, rows: [] })
 const password = "only-for-unit-tests-123"
+test("UTF-16 备份可导入并重新解锁，原件字节不变", async () => {
+  const { importBackup, readArchiveFile } = await import("../app/storage.ts")
+  const sample = preview(now)
+  const raw = await seal(JSON.stringify(sample), await derive(password))
+  const bytes = Buffer.from("\ufeff" + raw, "utf16le")
+  const source = new File([bytes], "sample.json")
+  const target = file()
+  await importBackup(source, password, target)
+  assert.deepEqual((await readVault(target, password)).book, sample)
+  assert.deepEqual(Buffer.from(await source.arrayBuffer()), bytes)
+  assert.equal(await readArchiveFile(new File([bytes.swap16()], "be.json")), raw)
+})
+
+test("空文件、网页、截断、非法编码分别提示且不写入", async () => {
+  const { importBackup } = await import("../app/storage.ts")
+  const target = file()
+  for (const [data, message] of [
+    ["", /空文件/], [" <!DOCTYPE html><html>", /网页/],
+    ['{"format":"ZX-1"', /截断/], [new Uint8Array([255, 128]), /编码/],
+  ]) {
+    await assert.rejects(importBackup(new File([data], "test.json"), password, target), message)
+    assert.equal(await target.read(), "")
+  }
+})
 function file(value = "") {
   // 模拟已授权的浏览器文件句柄，便于自动测试，不访问真实档案。
   let raw = value

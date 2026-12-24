@@ -11,7 +11,7 @@ import {
   UserRoundPen,
 } from "lucide-react"
 import { Book, today } from "./model"
-import { LIMIT, openArchive, safeMessage, sizeError } from "./storage"
+import { openArchive, readArchiveFile, safeMessage } from "./storage"
 import { derive, seal } from "./vault"
 import { useApp, Modal } from "./ui"
 type Mode = "main" | "protect" | "export" | "import"
@@ -71,8 +71,7 @@ export function Settings() {
       if (mode === "import") {
         if (!incoming) {
           if (!file) throw Error()
-          if (file.size > LIMIT) throw Error(sizeError)
-          const raw = await file.text()
+          const raw = await readArchiveFile(file)
           stage((await openArchive(raw, pw)).book)
           password("")
         } else if (sure) {

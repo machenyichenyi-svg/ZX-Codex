@@ -38,6 +38,18 @@ export function checkParcel(raw: string) {
     throw Error("无法识别知行档案。")
 }
 class ArchiveError extends Error {}
+export async function readArchiveFile(file: File) {
+  if (file.size > LIMIT) throw Error(sizeError)
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  const [a, b] = bytes
+  const encoding = a === 0xff && b === 0xfe ? "utf-16le"
+    : a === 0xfe && b === 0xff ? "utf-16be" : "utf-8"
+  try {
+    return new TextDecoder(encoding, { fatal: true }).decode(bytes)
+  } catch {
+    throw new ArchiveError("无法识别文件编码或文件已损坏。请保留原件，使用原网站直接导出的 JSON。")
+  }
+}
 export function safeMessage(e: unknown, otherwise: string) {
   if (e instanceof ArchiveError) return e.message
   if (
@@ -85,9 +97,16 @@ export async function openArchive(raw: string, password: string, fillMissingText
     checkParcel(raw)
   } catch (e) {
     if (raw.length > LIMIT) throw new ArchiveError(sizeError)
-    throw new ArchiveError(e instanceof SyntaxError
-      ? "文件不是完整的 JSON。请从原网站重新下载备份。"
-      : "未识别为知行 ZX-1 加密档案。请核对导出类型和版本，保留原文件。")
+    if (e instanceof SyntaxError) {
+      const text = raw.trim()
+      if (!text) throw new ArchiveError("这是空文件或只有空白。请检查下载是否完成，另存一份新备份。")
+      if (/^<(?:!doctype\s+html|html|head|body)\b/i.test(text))
+        throw new ArchiveError("选中的是网页，不是 JSON 备份。请登录原网站，在设置与备份中重新导出。")
+      if (text.startsWith("{") && !text.endsWith("}"))
+        throw new ArchiveError("JSON 可能被截断。请保留原件，检查下载是否完成，或重新导出到新文件。")
+      throw new ArchiveError("文件内容不是有效的 JSON。请确认选择的是网站直接导出的备份，不要只改扩展名。")
+    }
+    throw new ArchiveError("未识别为知行 ZX-1 加密档案。请核对导出类型和版本，保留原文件。")
   }
   const opened = await unlock(raw, password).catch(() => {
     throw new ArchiveError("无法解密：密码不匹配或文件内容受损。网站备份请用导出时设置的备份密码。")
@@ -113,7 +132,7 @@ export async function openArchive(raw: string, password: string, fillMissingText
 export async function importBackup(file: File, password: string, target: Store = browserStore): Promise<Session> {
   if (file.size > LIMIT) throw Error(sizeError)
   if (await target.read()) throw Error("这个浏览器已建档，请直接解锁。")
-  const { book, key } = await openArchive(await file.text(), password, true)
+  const { book, key } = await openArchive(await readArchiveFile(file), password, true)
   const raw = await seal(JSON.stringify(book), key)
   checkParcel(raw)
   await target.write(raw, "")
@@ -175,8 +194,7 @@ export async function pickExisting() {
 export function fileStore(handle: Handle) {
   const read = async () => {
     const file = await handle.getFile()
-    if (file.size > LIMIT) throw Error(sizeError)
-    return file.text()
+    return readArchiveFile(file)
   }
   return {
     type: "file" as const,
