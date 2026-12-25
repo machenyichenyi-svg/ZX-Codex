@@ -1,3 +1,4 @@
+import { taskError, cents } from "./planner.ts"
 import { EXTRA_METRICS } from "./config.ts"
 export const types = [
   "note",
@@ -81,7 +82,10 @@ export const other: Field = {
   contact: "联系方式",
   nextDate: "下次联系",
   area: "领域",
-  due: "目标日期",
+  due: "截止日期",
+  begin: "开始时间", finish: "结束时间", deadline: "截止时刻", quadrant: "四象限",
+  stage: "执行状态", part: "身体部位", flow: "流水类型", amount: "金额（元）",
+  category: "收支分类", motive: "消费动机",
   mood: "心情",
   gain: "收获与感受",
   change: "哪里可以改进",
@@ -89,6 +93,7 @@ export const other: Field = {
   tags: "标签",
   source: "来源",
   doneOn: "完成于",
+  doneTime: "完成时刻",
   evidence: "核对依据",
   custom: "其他指标",
   fromDay: "复盘开始日",
@@ -183,6 +188,7 @@ export function series(rows: Item[], field: string) {
   return data
 }
 export function brief(r: Item, show = true) {
+  if (r.kind === "money" && r.flow) return show ? "¥" + r.amount + " " + r.text : "流水已隐藏"
   if (r.kind === "money" && !show) return "余额已隐藏"
   const f = r.kind === "body" ? body : r.kind === "money" ? accounts : null
   if (f)
@@ -241,6 +247,13 @@ export function draft(kind: Kind, day: string, init: Field = {}): Item {
   } as Item
 }
 export function validate(r: Item) {
+  if (r.kind === "task" && taskError(r)) return taskError(r)
+  if (r.kind === "money" && r.flow) {
+    if (!isDay(r.day) || r.day > today()) return "请选择今天或之前的日期。"
+    if (!["收入","支出","转账"].includes(r.flow) || !r.category?.trim()) return "请填写收支分类。"
+    if (!cents(r.amount)) return "金额须大于零，整数最多十位，最多两位小数。"
+    return ""
+  }
   if (!r.title.trim() && !["money", "body", "review", "note"].includes(r.kind))
     return "请填写名称。"
   if (r.kind === "note" && !r.text.trim() && !r.title.trim() && !r.gain?.trim())
@@ -249,7 +262,7 @@ export function validate(r: Item) {
     return "至少记录一项复盘内容。"
   if (["body", "money"].includes(r.kind)) {
     const obj = r.kind === "money" ? accounts : body
-    if (!Object.keys(obj).some((k) => has(r[k])) && !(r.kind === "body" && r.custom?.trim()))
+    if (!Object.keys(obj).some((k) => has(r[k])) && !(r.kind === "body" && (r.custom?.trim() || (r.part && r.text.trim()))))
       return "请先填写一项数据。"
     for (const k of Object.keys(obj)) {
       if (!has(r[k])) continue
@@ -292,7 +305,7 @@ export function prepare(r: Item): Item {
       ).join(""),
     title:
       r.title.trim() ||
-      ({ body: "身体测量", money: "余额快照", review: r.type } as Field)[r.kind] ||
+      ({ body: "身体测量", money: r.flow ? r.flow + " · " + r.category : "余额快照", review: r.type } as Field)[r.kind] ||
       (r.text.trim() || r.gain?.trim() || "随笔").split("\n")[0].slice(0, 32),
   }
   return row
@@ -362,6 +375,9 @@ export function parseBook(s: string): Book {
       throw Error("记录格式错误")
     for (const k of ["day", "fromDay", "due", "nextDate", "doneOn", "dob"])
       if (row[k] && !isDay(row[k])) throw Error("日期错误")
+    if (row.kind === "money" && row.flow &&
+      (!cents(row.amount) || !row.category?.trim() || !["收入","支出","转账"].includes(row.flow)
+        || Object.keys(accounts).some(k=>has(row[k])))) throw Error("流水格式错误")
     if (row.kind === "body" || row.kind === "money")
       for (const k of Object.keys(row.kind === "body" ? body : accounts))
         if (has(row[k]) && !Number.isFinite(+row[k])) throw Error("数字错误")

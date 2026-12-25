@@ -1,3 +1,4 @@
+import { late } from "./planner.ts"
 import { type Book, type Item, draft, insert, monday, prepare, shift, sortRows } from "./model.ts"
 
 // 只使用真实的完成日。延期、未安排、已完成是不同的概念。
@@ -8,7 +9,7 @@ export function weekly(book: Book, now: string) {
   const done = tasks.filter((r) => r.doneOn >= start && r.doneOn <= now)
   const previous = tasks.filter((r) => r.doneOn >= prior && r.doneOn < start)
   const overdue = tasks
-    .filter((r) => r.day && r.day < now && !r.doneOn)
+    .filter((r) => late(r, now))
     .sort((a, b) => a.day.localeCompare(b.day))
   const gains = sortRows(
     book.rows.filter(

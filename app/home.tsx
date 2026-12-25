@@ -1,6 +1,7 @@
 import { Weekly } from "./progress-ui"
 import { DEFAULT_MOTTO } from "./config"
 import { useState, useMemo } from "react"
+import { orderTasks } from "./planner"
 import {
   ChevronLeft,
   ChevronRight,
@@ -169,7 +170,7 @@ export function Home() {
   const nDays = new Set(recent.filter((r) => !r.monthOnly).map((r) => r.day)).size
   const tasks = rows
     .filter((r) => r.kind === "task")
-    .sort((a, b) => (a.day || "9999").localeCompare(b.day || "9999"))
+    .sort(orderTasks)
   const selected = tasks.filter((r) =>
     tab === "已完成" ? !!r.doneOn : tab === "今天" ? r.day === now && !r.doneOn : !r.doneOn,
   )

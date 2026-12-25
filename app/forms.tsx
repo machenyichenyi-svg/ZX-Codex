@@ -1,6 +1,7 @@
 import { resumeFields } from "./progress"
 import { useState, FormEvent, ReactNode } from "react"
 import { Check, Link2, Trash2, Pencil, Eye } from "lucide-react"
+import { clock, quadrants } from "./planner"
 import {
   validate,
   prepare,
@@ -311,6 +312,11 @@ export function Editor({ original }: { original: Item }) {
       return
     }
     const r = prepare(v)
+    if (k === "task" && r.doneOn !== original.doneOn) r.doneTime = r.doneOn ? clock() : ""
+    if (k === "money" && r.flow) {
+      r.title = r.flow + " · " + r.category.trim()
+      if (r.flow !== "支出") delete r.motive
+    }
     if (k === "goal" && r.type === "已完成" && !r.doneOn) r.doneOn = now
     if (k === "goal" && r.type !== "已完成") delete r.doneOn
     const next = insert(book, r, steps.split("\n"), when || now)
@@ -318,7 +324,7 @@ export function Editor({ original }: { original: Item }) {
       pop(!editing && (r.next || k === "review") ? { type: "detail", id: r.id } : null)
   }
   return (
-    <Modal title={editing ? "编辑" + labels[k] : verbs[k]} onExit={cancel} wide={k === "body"}>
+    <Modal title={k === "money" && v.flow ? "收支流水" : editing ? "编辑" + labels[k] : verbs[k]} onExit={cancel} wide={k === "body"}>
       <form onSubmit={submit} autoComplete="off">
         <div className="content gridform">
           {related && (
@@ -332,7 +338,16 @@ export function Editor({ original }: { original: Item }) {
           {cat}
           {k === "review" && !v.monthOnly && inp("fromDay", "复盘开始日", "date", "", true)}
           {day}
-          {k === "body" || k === "money" ? (
+          {k === "money" && v.flow ? (
+            <>
+              {sel("flow","类型",["支出","收入","转账"])}
+              {inp("amount","金额（元）","number","0.00",true)}
+              {inp("category","分类","text","如餐饮、交通、工资",true)}
+              {v.flow==="支出" && sel("motive","消费动机",["未判断","刚需","欲望"])}
+              {inp("text","备注","area","记录用途",false,true)}
+              <small className="full">流水不修改账户余额，转账不计入收支。</small>
+            </>
+          ) : k === "body" || k === "money" ? (
             <>
               <p className="full notice">
                 {k === "body"
@@ -347,7 +362,7 @@ export function Editor({ original }: { original: Item }) {
               {k === "body" &&
                 inp(
                   "custom",
-                  "其他指标",
+                  v.part ? v.part + " · 部位记录" : "其他指标",
                   "area",
                   "如左臂、右臂、体能表现，写上数值和单位",
                   false,
@@ -427,6 +442,12 @@ export function Editor({ original }: { original: Item }) {
           )}
           {k === "task" && (
             <>
+              {inp("begin","开始时间","time")}
+              {inp("finish","结束时间","time")}
+              {inp("due","截止日期","date")}
+              {inp("deadline","截止时刻","time")}
+              {sel("quadrant","四象限",[["","未分类"],...quadrants])}
+              {!v.doneOn && sel("stage","执行状态",[["","未开始"],"进行中"])}
               {link("goal")}
               {text}
               {inp("gain", "执行后的感受与收获", "area", "", false, true)}
@@ -549,7 +570,7 @@ export function Detail({ r }: { r: Item }) {
               ))}
             {Object.entries(other).map(
               ([key, label]) =>
-                !["tags", "aim", "period"].includes(key) &&
+                !["tags", "aim", "period"].includes(key) && !(key==="stage" && r.doneOn) &&
                 !(r.monthOnly && key === "fromDay") &&
                 r[key] && (
                   <div key={key} className="point">

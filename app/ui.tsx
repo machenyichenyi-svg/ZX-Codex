@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, ReactNode, useState } from "react"
 import { Lightbulb, X, ChevronRight, Check, Plus, ChevronDown, Search, Inbox } from "lucide-react"
+import { late } from "./planner"
 import {
   labels,
   type Book,
@@ -277,7 +278,7 @@ export function Feed({ items, limit = 24 }: { items: Item[]; limit?: number }) {
           )}
           <div className="feed-text">
             <div className="line">
-              <strong>{r.kind === "money" && hide ? "账户余额" : r.title}</strong>
+              <strong>{r.kind === "money" && hide ? (r.flow ? "收支流水" : "账户余额") : r.title}</strong>
               <Badge kind={r.kind === "note" && r.type === "灵感" ? "money" : r.kind}>
                 {r.kind === "money"
                   ? "财务"
@@ -328,16 +329,18 @@ export function Task({ r }: { r: Item }) {
       </button>
       <button className="task-info" onClick={() => view(r)}>
         <span>{r.title}</span>
-        <small className={!r.doneOn && r.day && r.day < now ? "warn" : ""}>
+        <small className={late(r,now) ? "warn" : ""}>
+          {late(r,now) && "已逾期 · "}
           {r.doneOn
-            ? "完成于 " + stamp(r.doneOn, now)
+            ? "完成于 " + stamp(r.doneOn, now) + (r.doneTime ? " " + r.doneTime : "")
             : !r.day
               ? "待安排"
-              : r.day < now
-                ? "已逾期 · " + pretty(r.day, r.day.slice(0, 4) !== now.slice(0, 4))
-                : stamp(r.day, now)}
+              : stamp(r.day, now)}
+          {r.begin && (r.doneOn ? " · 计划 " + r.day + " " : " ") + r.begin + "–" + r.finish}
+          {!r.doneOn && " · " + (r.stage || "未开始")}
           {goal && <span className="task-context"> · {goal.title}</span>}
         </small>
+        {(r.quadrant || r.due) && <small>{r.quadrant} {r.due && "截止 " + r.due + " " + (r.deadline || "23:59")}</small>}
       </button>
       <button className="ghost" aria-label="计划详情" onClick={() => view(r)}>
         <ChevronRight size={18} />

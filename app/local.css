@@ -1,3 +1,31 @@
+.insight { display:grid; gap:16px; padding: 0 20px 20px; grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere }
+.insight input[type=month] {width:auto; max-width:65%}
+.ledger-stats,.matrix,.anatomy {display:grid;gap:10px}
+.ledger-stats {grid-template-columns:repeat(3,minmax(0,1fr))}
+.ledger-stats>div {background:var(--plate); padding:12px; border-radius:12px}
+.ledger-stats b,.ledger-item small {display:block; margin-top:5px}
+.ledger-stats b {font-size:clamp(.86rem,2vw,1.2rem); font-variant-numeric:tabular-nums}
+.ledger-item {display:flex;gap:12px;justify-content:space-between;text-align:left;align-items:center;border-top:1px solid var(--line);padding:12px 0}
+.ledger-item b {flex-shrink:0;max-width:46%}
+.money-bar .track {height:8px;margin-top:8px;background:var(--line);border-radius:8px;overflow:hidden}
+.money-bar .track div {height:100%}
+.insight .chips {display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.matrix {grid-template-columns:repeat(2,minmax(0,1fr));padding:12px 16px}
+.matrix button,.insight .chips button {border:1px solid var(--line);border-radius:10px;padding:8px 10px;color:var(--ink);min-height:42px;font-size:.88rem}
+.matrix button {border-left:3px solid #eb9a76}
+.matrix button:nth-child(2){border-left-color:var(--green)}
+.matrix button:nth-child(3){border-left-color:#89aef3}
+.matrix button:nth-child(4){border-left-color:#939ba4}
+.matrix button[aria-pressed=true],.insight .chips button[aria-pressed=true] {background:var(--soft);color:var(--green);border-color:var(--green)}
+.anatomy {grid-template-columns:minmax(110px,42%) minmax(0,1fr);align-items:center}
+.anatomy canvas {width:100%;max-width:180px;display:block;margin:auto;touch-action:none;cursor:grab}
+.anatomy input[type=range] {width:100%;accent-color:var(--green);padding:0}
+.task .task-info small {white-space:normal;overflow-wrap:anywhere}
+@media(max-width:480px){
+  .insight {padding:0 12px 16px}
+  .ledger-stats>div {padding:7px}
+  .insight .chips button,.matrix button {padding:6px;font-size:.8rem}
+}
 .training-week {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

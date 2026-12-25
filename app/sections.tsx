@@ -1,3 +1,5 @@
+import { orderTasks, quadrants } from "./planner"
+import { Ledger, BodyMap } from "./insights"
 import { goalHistory } from "./progress"
 import { isPhoneApp } from "./config"
 import { Achievements } from "./progress-ui"
@@ -145,7 +147,7 @@ export function HealthMoney({ kind }: { kind: "body" | "money" }) {
   const { book, add, hide, mask, view, now } = useApp(),
     cash = kind === "money",
     obj = cash ? accounts : body
-  const rows = sortRows(book.rows.filter((r) => r.kind === kind)),
+  const rows = sortRows(book.rows.filter((r) => r.kind === kind && !(cash && r.flow))),
     vals = totals(rows, obj),
     count = Object.keys(vals).length
   const [field, setField] = useState(cash ? "total" : "weight")
@@ -153,6 +155,7 @@ export function HealthMoney({ kind }: { kind: "body" | "money" }) {
   const opts: [string, string][] = Object.entries(cash ? { total: "净资产", ...obj } : obj)
   return (
     <div className="stack">
+      {cash ? <Ledger /> : <BodyMap rows={rows} />}
       <section className="panel">
         <div className="section-h">
           <h2>
@@ -248,6 +251,7 @@ function GoalHistory({ id }: { id: string }) {
 }
 
 export function Goals() {
+  const [priority, choosePriority] = useState("")
   const { book, add, view, edit, now, pop } = useApp(),
     [tab, set] = useState("全部"),
     [taskTab, filt] = useState("待完成")
@@ -255,7 +259,7 @@ export function Goals() {
     list = goals.filter((g) => tab === "全部" || g.type === tab)
   const tasks = book.rows
     .filter((r) => r.kind === "task")
-    .sort((a, b) => (a.day || "9999").localeCompare(b.day || "9999"))
+    .sort(orderTasks)
   const filtered = tasks.filter((t) =>
     taskTab === "已完成" ? !!t.doneOn : taskTab === "今天" ? t.day === now : !t.doneOn,
   )
@@ -355,9 +359,15 @@ export function Goals() {
           }
         >
           <Tabs value={taskTab} on={filt} items={["待完成", "今天", "已完成"]} />
-          {filtered.map((t) => (
+          <div className="matrix">
+            {quadrants.map(q=><button key={q} aria-pressed={priority===q} onClick={()=>choosePriority(priority===q?"":q)}>
+              {q} · {filtered.filter(t=>t.quadrant===q).length}
+            </button>)}
+          </div>
+          {filtered.filter(t=>!priority || t.quadrant===priority).map((t) => (
             <Task key={t.id} r={t} />
           ))}
+          {priority && <button className="more" onClick={()=>choosePriority("")}>清除象限筛选</button>}
           {!filtered.length && (
             <Empty
               title={taskTab === "已完成" ? "还没有完成的计划" : "这里没有待办事项"}

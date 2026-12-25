@@ -1,3 +1,4 @@
+import { clock } from "./planner"
 import { useState, useRef, useEffect, useCallback } from "react"
 import { TrainingWeek } from "./training-ui"
 import {
@@ -61,6 +62,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
     [collapsed, collapse] = useState(false),
     [drawer, show] = useState(false),
     [now, stamp] = useState(() => today())
+  const [, refreshMinute] = useState(new Date().getMinutes())
   const wait = useRef(false),
     idle = useRef(Date.now())
   const pop = (x: Layer | null) => {
@@ -108,6 +110,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
     }
     const refresh = () => {
       stamp(today())
+      refreshMinute(new Date().getMinutes())
       checkIdle()
     }
     const shortcut = (e: KeyboardEvent) => {
@@ -163,7 +166,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
   const mask = () => hidden(!hide)
   const toggle = (r: Item) => {
     save(
-      insert(book, { ...r, doneOn: r.doneOn ? "" : now }, [], now),
+      insert(book, { ...r, doneOn: r.doneOn ? "" : now, doneTime: r.doneOn ? "" : clock() }, [], now),
       r.doneOn ? "已移回待办" : "已完成计划",
     )
   }
