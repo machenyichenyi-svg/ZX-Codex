@@ -17,6 +17,7 @@ async function api(path:string, token="", body?:unknown, method=body?"POST":"GET
     headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},
     body:body ? JSON.stringify(body) : undefined})
   if (!res.ok) throw Error(res.status===401 ? "账号或密码错误，或登录已过期。" :
+    res.status===403 ? "配对已失效，请保存本机修改，刷新页面重新配对。" :
     res.status===429 ? "操作过于频繁，请一分钟后重试。" :
     res.status===409 ? (path==="accounts"?"账号已注册。":"计划已更新，请重新同步。") :
     res.status===422 ? "请检查账号、密码长度或计划大小。" : "服务暂不可用。")

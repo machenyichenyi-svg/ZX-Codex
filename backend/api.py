@@ -72,7 +72,7 @@ def digest(token):
 
 def create_app(url=None):
     url = url or os.environ["ZX_DATABASE_URL"]
-    app = FastAPI(title="知行 · 本地同步实验", version="1.9.0")
+    app = FastAPI(title="知行 · 本地同步实验", version="2.0.0-alpha.1")
 
     def limit(subject, maximum):
         # 独立提交：失败登录回滚时不能把计数一起回滚。
@@ -90,7 +90,8 @@ def create_app(url=None):
         if not page.exists():
             raise HTTPException(503, "请先运行 npm.cmd run build")
         html = page.read_text(encoding="utf8").replace("connect-src 'none'", "connect-src 'self'", 1)
-        return HTMLResponse(html.replace("<head>", '<head><meta name="zx-sync" content="local">', 1),
+        role=getattr(app.state,"lan_role","local")
+        return HTMLResponse(html.replace("<head>", f'<head><meta name="zx-sync" content="{role}">', 1),
                             headers={"X-Frame-Options":"DENY"})
 
     @app.exception_handler(RequestValidationError)
@@ -103,7 +104,7 @@ def create_app(url=None):
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
         return response
 
     def session(authorization: str = Header(default="")):

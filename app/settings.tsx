@@ -17,6 +17,7 @@ import { useApp, Modal } from "./ui"
 import { revokeOthers, trash, restorePlan, type Link } from "./sync"
 type Mode = "main" | "protect" | "export" | "import"
 export function Settings({store,link}: {store: Store | null;link?:Link}) {
+  const role=document.querySelector<HTMLMetaElement>('meta[name="zx-sync"]')?.content
   const [deleted,showDeleted]=useState<Awaited<ReturnType<typeof trash>>>()
   const { book, save, secret, lock, storage, fileLabel, pop, error, busy } = useApp()
   const [history, list] = useState<Snapshot[] | null>(null)
@@ -164,6 +165,13 @@ export function Settings({store,link}: {store: Store | null;link?:Link}) {
             </div>
           </div>
 
+          {role==="desktop" && <a className="more" href="/devices" target="_blank" rel="noopener">连接手机 · 管理配对</a>}
+          {role && <button disabled={disabled} onClick={()=>security(async()=>{
+            const res=await fetch("/health",{cache:"no-store",signal:AbortSignal.timeout(5000)})
+            if(res.status===403) return fault("配对已失效，请刷新并重新配对。")
+            if(!res.ok || (await res.json()).status!=="ok") return fault("服务不可用，请检查电脑端。")
+            note(role==="phone"?"HTTPS 配对有效，数据库连接正常。":"同步服务与数据库连接正常。")
+          })}><ShieldCheck/>检测连接<ChevronRight/></button>}
           {link && <>
             <button disabled={disabled} onClick={()=>security(async()=>{
               if(!book.sync) return

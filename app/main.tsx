@@ -11,7 +11,8 @@ import { derive, seal, unlock } from "./vault"
 // 仅保留当前页面的一份加密口令；刷新、关闭或主动忘记后重新输入。
 let quick: {name:string; raw:string} | undefined
 
-const server = !!document.querySelector('meta[name="zx-sync"]')
+const role = document.querySelector<HTMLMetaElement>('meta[name="zx-sync"]')?.content
+const server = !!role
 
 const remembered = "zhixing.lastAccount"
 function lastAccount() {
@@ -129,7 +130,7 @@ function Gate({start}:{start:(s:Session)=>void}) {
         <form onSubmit={submit} key={String(creating)}>
           <fieldset disabled={busy}>
             {server && <select aria-label="账号模式" value={mode} onChange={e=>{modeTo(e.target.value);switchMode(false)}}>
-              <option value="sync">档案同步 · 本机测试</option>
+              <option value="sync">档案同步 · {role==="phone"?"已配对":role==="desktop"?"电脑端":"本机测试"}</option>
               <option value="offline">离线解锁同步副本</option>
               <option value="local">仅本机账号</option>
             </select>}
@@ -179,6 +180,7 @@ function Gate({start}:{start:(s:Session)=>void}) {
             <button className="auth-submit" type="submit">{busy?"处理中…":creating?"注册账号":"登录"}<ArrowRight size={18}/></button>
           </fieldset>
         </form>
+        {role==="desktop" && <a className="more" href="/devices" target="_blank" rel="noopener">连接手机 · 设备配对</a>}
         <small className="auth-local"><ShieldCheck size={15}/>{mode==="sync"?"同步范围可在设置中调整 · 仅用虚构数据":mode==="offline"?"本机副本 · 联网登录后同步":"本机加密保存 · 不跨设备同步"}</small>
       </div>
     </div>
