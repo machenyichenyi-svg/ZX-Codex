@@ -1,14 +1,18 @@
-// 两种持久化方式共用同一个加密格式。这里永远不接收密码或明文档案。
+// 两种持久化方式共用同一个加密格式。Store 只写密文。
+import { migrate } from "./schema.ts"
 import type { Book } from "./model"
 import { parseBook } from "./model.ts"
 import { type Key, derive, seal, unlock } from "./vault.ts"
 
+export type Snapshot = { id: string; time: number; original: boolean }
 export interface Store {
   type: "file" | "browser"
   name: string
   read(): Promise<string>
   permit?(): Promise<boolean>
-  write(next: string, expected: string): Promise<void>
+  write(next: string, expected: string, original?: boolean): Promise<void>
+  history?(): Promise<Snapshot[]>
+  snapshot?(item: Snapshot): Promise<string>
 }
 export type Session = {
   store: Store | null
@@ -64,7 +68,7 @@ export function safeMessage(e: unknown, otherwise: string) {
   )
     return e.message
   if (e instanceof Error && e.name === "QuotaExceededError")
-    return "本机存储空间不足。请先导出备份，再检查剩余空间。"
+    return "本次未保存：本机存储空间不足。请释放磁盘空间后重试，不要清除本站数据。"
   return otherwise
 }
 export async function newVault(
@@ -142,11 +146,19 @@ export async function persist(session: Session, book: Book, key = session.key): 
   // 在用户点击保存时申请写权限，不让加密等待消耗浏览器的用户操作时限。
   if (session.store?.permit && !(await session.store.permit().catch(() => false)))
     throw Error(writeDenied)
-  const plain = JSON.stringify(book)
-  parseBook(plain)
+  try {
+    if (session.book.schema === 2 && book.schema === 1)
+      book = migrate(book, session.book.archiveId)
+    else {
+      if (session.book.schema === 2) book = { ...book, archiveId: session.book.archiveId }
+      parseBook(JSON.stringify(book))
+    }
+  } catch {
+    throw new ArchiveError("档案完整性检查失败，本次未保存。")
+  }
   if (!session.store) return { ...session, book }
   if (!key) throw Error("请先解锁")
-  const raw = await seal(plain, key)
+  const raw = await seal(JSON.stringify(book), key)
   checkParcel(raw)
   try {
     await session.store.write(raw, session.raw)
@@ -231,7 +243,24 @@ function database(): Promise<IDBDatabase> {
     req.onblocked = () => reject(Error("数据库忙"))
   })
 }
-async function access(key: string, change?: { next: string; expected: string }): Promise<string> {
+// 数组键与原有字符串账号键隔离，只列索引，不加载整批密文。
+function range(key: string) {
+  return IDBKeyRange.bound([key], [key, []])
+}
+async function history(key: string): Promise<Snapshot[]> {
+  const db = await database()
+  try {
+    return await new Promise<Snapshot[]>((resolve,reject) => {
+      const req = db.transaction("book").objectStore("book").getAllKeys(range(key))
+      req.onsuccess = () => resolve(req.result.reverse().map(k => {
+        const [,time,id,flag] = k as [string,number,string,number]
+        return { time, id, original: flag === 1 }
+      }))
+      req.onerror = () => reject(req.error)
+    })
+  } finally { db.close() }
+}
+async function access(key: string | IDBValidKey[], change?: { next: string; expected: string; original?: boolean }): Promise<string> {
   const db = await database()
   try {
     return await new Promise<string>((resolve, reject) => {
@@ -240,6 +269,7 @@ async function access(key: string, change?: { next: string; expected: string }):
       const get = obj.get(key)
       let raw = "",
         stale = false
+      let failure: unknown
       get.onsuccess = () => {
         raw = get.result ?? ""
         if (!change) return
@@ -248,9 +278,28 @@ async function access(key: string, change?: { next: string; expected: string }):
           tx.abort()
           return
         }
-        obj.put(change.next, key)
+        const commit = (keys: IDBValidKey[]) => {
+          try {
+            if (raw) {
+              const recent = keys.filter(k => (k as IDBValidKey[])[3] === 0)
+              if (!change.original)
+                for (const old of recent.slice(0, Math.max(0,recent.length-4))) obj.delete(old)
+              const last = keys.at(-1) as IDBValidKey[] | undefined
+              const time = Math.max(Date.now(), Number(last?.[1] ?? 0)+1)
+              obj.add(raw, [key,time,crypto.randomUUID(),change.original ? 1 : 0])
+            }
+            obj.put(change.next, key)
+          } catch (e) {
+            failure = e
+            tx.abort()
+          }
+        }
+        if (raw && typeof key === "string") {
+          const keys = obj.getAllKeys(range(key))
+          keys.onsuccess = () => commit(keys.result)
+        } else commit([])
       }
-      tx.onabort = () => reject(stale ? Error(conflict) : tx.error)
+      tx.onabort = () => reject(stale ? Error(conflict) : failure ?? tx.error)
       tx.oncomplete = () => resolve(raw)
     })
   } finally {
@@ -262,9 +311,11 @@ export function browserSlot(key: string, name: string): Store {
     type: "browser",
     name,
     read: () => access(key),
-    async write(next, expected) {
+    history: () => history(key),
+    snapshot: item => access([key,item.time,item.id,item.original ? 1 : 0]),
+    async write(next, expected, original) {
       checkParcel(next)
-      await access(key, { next, expected })
+      await access(key, { next, expected, original })
     },
   }
 }

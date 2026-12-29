@@ -1,5 +1,6 @@
 import { browserSlot, browserStore, conflict, openArchive, readArchiveFile, safeMessage } from "./storage.ts"
 import { derive, seal } from "./vault.ts"
+import { migrate } from "./schema.ts"
 
 function account(name: string) {
   const id = name.trim().normalize("NFKC").toLowerCase()
@@ -21,7 +22,7 @@ export async function register(name: string, password: string, source?: Source) 
     if (!raw) throw Error("未找到旧档案，请选择加密备份。")
     book = (await openArchive(raw, source.password, true)).book
   }
-  const raw = await seal(JSON.stringify(book), await derive(password))
+  const raw = await seal(JSON.stringify(migrate(book)), await derive(password))
   try {
     // 空值比较和写入在同一事务内完成，避免两个窗口同时注册时覆盖。
     await store.write(raw, "")
@@ -36,9 +37,15 @@ export async function login(name: string, password: string) {
   const raw = await store.read()
   const invalid = "账号或密码不正确，请确认使用的是注册时的设备和浏览器。"
   if (!raw) throw Error(invalid)
-  const opened = await openArchive(raw, password).catch(e => {
+  const opened = await openArchive(raw, password, true).catch(e => {
     const message = safeMessage(e, invalid)
     throw Error(message.startsWith("无法解密") ? invalid : message)
   })
+  if (opened.book.schema === 1) {
+    const book = migrate(opened.book)
+    const next = await seal(JSON.stringify(book), opened.key)
+    await store.write(next, raw, true)
+    return { store, raw: next, book, key: opened.key }
+  }
   return { store, raw, ...opened }
 }

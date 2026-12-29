@@ -353,7 +353,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
       {layer?.type === "profile" && <Profile />}
       {layer?.type === "day" && <Day day={layer.day!} />}
       {layer?.type === "resume" && <Resume />}
-      {layer?.type === "settings" && <Preferences />}
+      {layer?.type === "settings" && <Preferences store={session.store} />}
       {layer?.type === "detail" && chosen && <Detail key={chosen.id} r={chosen} />}
       {layer?.type === "edit" && layer.draft && <Editor original={layer.draft} />}
     </State.Provider>

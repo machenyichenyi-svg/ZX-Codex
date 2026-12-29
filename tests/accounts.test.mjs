@@ -28,10 +28,14 @@ test("旧浏览器档案和加密文件可转入新账号，原件不变，密�
   await assert.rejects(register("转入",next,{password:"wrong"}))
   await register("转入",next,{password:pw})
   await assert.rejects(login("转入",pw))
-  assert.deepEqual((await login("转入",next)).book,book)
+  const copied = (await login("转入",next)).book
+  assert.ok(copied.archiveId)
+  assert.deepEqual(copied,{...book,schema:2,archiveId:copied.archiveId})
   const file = new File([raw],"sample.json")
   await register("文件",next,{file,password:pw})
-  assert.deepEqual((await login("文件",next)).book,book)
+  const imported = (await login("文件",next)).book
+  assert.ok(imported.archiveId)
+  assert.deepEqual(imported,{...book,schema:2,archiveId:imported.archiveId})
   assert.equal(await file.text(),raw)
   assert.equal((await readVault(browserStore,pw)).raw,raw)
 })

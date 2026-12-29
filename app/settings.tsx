@@ -1,5 +1,5 @@
 import { LOCK_MINUTES, isPhoneApp } from "./config"
-import { useState, FormEvent } from "react"
+import { useEffect, useState, FormEvent } from "react"
 import {
   KeyRound,
   LockKeyhole,
@@ -11,12 +11,22 @@ import {
   UserRoundPen,
 } from "lucide-react"
 import { Book, today } from "./model"
-import { openArchive, readArchiveFile, safeMessage } from "./storage"
+import { openArchive, readArchiveFile, safeMessage, type Store, type Snapshot } from "./storage"
 import { derive, seal } from "./vault"
 import { useApp, Modal } from "./ui"
 type Mode = "main" | "protect" | "export" | "import"
-export function Settings() {
+export function Settings({store}: {store: Store | null}) {
   const { book, save, secret, lock, storage, fileLabel, pop, error, busy } = useApp()
+  const [history, list] = useState<Snapshot[] | null>(null)
+  const [selected, select] = useState(0)
+  const [lowSpace, warn] = useState(false)
+  useEffect(() => {
+    if (store?.type !== "browser") return
+    navigator.storage?.estimate?.().then(({usage, quota}) => {
+      if (quota !== undefined && usage !== undefined)
+        warn(quota - usage < 2 * Math.max(1024 * 1024, JSON.stringify(book).length))
+    }).catch(() => {}) // 估算不可用时仍以写入事务结果为准。
+  }, [store, book])
   const [mode, set] = useState<Mode>("main"),
     [working, work] = useState(false),
     [err, fault] = useState(""),
@@ -27,6 +37,8 @@ export function Settings() {
     [sure, agree] = useState(false),
     [done, note] = useState("")
   function go(v: Mode) {
+    list(null)
+    select(0)
     set(v)
     fault("")
     password("")
@@ -70,9 +82,11 @@ export function Settings() {
       }
       if (mode === "import") {
         if (!incoming) {
-          if (!file) throw Error()
-          const raw = await readArchiveFile(file)
-          stage((await openArchive(raw, pw)).book)
+          const raw = history && store?.snapshot
+            ? await store.snapshot(history[selected])
+            : file && await readArchiveFile(file)
+          if (!raw) throw Error()
+          stage((await openArchive(raw, pw, true)).book)
           password("")
         } else if (sure) {
           if (
@@ -105,7 +119,7 @@ export function Settings() {
   const title = {
     main: "设置与备份",
     export: "导出加密备份",
-    import: "恢复备份",
+    import: history ? "历史快照" : "恢复备份",
     protect: secret ? "修改登录密码" : "启用档案密码",
   }[mode]
   const disabled = working || busy
@@ -166,6 +180,18 @@ export function Settings() {
                 从备份恢复
                 <ChevronRight />
               </button>
+              {store?.history && <button disabled={disabled} onClick={async () => {
+                work(true)
+                try {
+                  const items = await store.history!()
+                  if (!items.length) return note("暂无快照。下次保存时会保留修改前的档案。")
+                  go("import")
+                  list(items)
+                } catch { fault("读取快照失败，请重试。") }
+                finally { work(false) }
+              }}>
+                <ShieldCheck />历史快照<ChevronRight />
+              </button>}
             </>
           )}
           <p className="hint">
@@ -176,7 +202,9 @@ export function Settings() {
                 " 分钟将锁定，未保存的修改会丢失。日期按北京时间显示。"
               : ""}
           </p>
+          {lowSpace && <p className="error" role="alert">预计可用空间较少，请先导出加密备份并释放空间。不要清除本站数据。</p>}
           {done && <p className="notice">{done}</p>}
+          {err && <p className="error" role="alert">{err}</p>}
           {!secret && (
             <button onClick={lock}>
               <LogOut />
@@ -198,11 +226,19 @@ export function Settings() {
                 {isPhoneApp ? "请在系统菜单中选择你自己的存储位置，勿发给他人。" : ""}
               </p>
             )}
-            {mode === "import" && !incoming && (
+            {history && !incoming && <label>选择快照（最近 5 次保存前及迁移原件）
+              <select disabled={disabled} value={selected} onChange={e=>select(Number(e.target.value))}>
+                {history.map((item,i)=><option key={item.id} value={i}>
+                  {item.original ? "迁移原件 · " : ""}{new Date(item.time).toLocaleString()}
+                </option>)}
+              </select>
+            </label>}
+            {mode === "import" && !history && !incoming && (
               <label>
                 选择知行备份文件
                 <input
                   type="file"
+                  disabled={disabled}
                   accept=".json,application/json"
                   required
                   onChange={(e) => choose(e.target.files?.[0] || null)}
@@ -211,14 +247,14 @@ export function Settings() {
             )}
             {!incoming && (
               <label>
-                {mode === "protect" ? "新档案密码" : "备份密码"}
+                {history ? "快照生成时的登录密码" : mode === "protect" ? "新档案密码" : "备份密码"}
                 <input
                   autoComplete={mode === "import" ? "current-password" : "new-password"}
                   type="password"
                   value={pw}
                   onChange={(e) => password(e.target.value)}
                   required
-                  placeholder={mode === "import" ? "输入导出时设置的密码" : "至少 10 个字符"}
+                  placeholder={history ? "改密前的快照需用旧密码" : mode === "import" ? "输入导出时设置的密码" : "至少 10 个字符"}
                 />
               </label>
             )}
@@ -239,7 +275,7 @@ export function Settings() {
                 <div className="notice">
                   将用「{incoming.profile.name || "未命名档案"}」的 {incoming.rows.length}{" "}
                   条记录替换当前的 {book.rows.length}{" "}
-                  条记录及个人资料，保留当前档案的密码设置。请先另存备份，此操作不可撤销。
+                  条记录及个人资料，保留当前登录密码。请先另存备份。
                 </div>
                 <label className="rowcheck">
                   <input
@@ -276,7 +312,7 @@ export function Settings() {
                 : mode === "import"
                   ? incoming
                     ? "确认替换"
-                    : "检查备份"
+                    : history ? "检查快照" : "检查备份"
                   : mode === "protect"
                     ? "保存密码"
                     : isPhoneApp

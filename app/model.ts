@@ -15,7 +15,8 @@ export type Kind = (typeof types)[number]
 export type Field = Record<string, string>
 export type Item = Field & { kind: Kind; id: string; day: string; title: string; text: string }
 export interface Book {
-  schema: 1
+  schema: 1 | 2
+  archiveId?: string
   profile: Field
   rows: Item[]
   receipts?: string[]
@@ -357,7 +358,10 @@ export function isDay(s: string) {
 export function parseBook(s: string): Book {
   const b = JSON.parse(s)
   const ids = new Set()
-  if (b?.schema !== 1 || !fields(b.profile) || !Array.isArray(b.rows)) throw Error("格式错误")
+  if (![1,2].includes(b?.schema) || !fields(b.profile) || !Array.isArray(b.rows)) throw Error("格式错误")
+  if (b.schema === 2 && (typeof b.archiveId !== "string" ||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(b.archiveId)))
+    throw Error("档案编号错误")
   for (const k of ["receipts", "imports"])
     if (
       b[k] !== undefined &&
@@ -367,7 +371,7 @@ export function parseBook(s: string): Book {
   for (const row of b.rows) {
     if (
       !fields(row) ||
-      !row.id ||
+      !row.id?.trim() ||
       ids.has(row.id) ||
       !types.includes(row.kind) ||
       !["day", "text", "title"].every((k) => typeof row[k] === "string")
