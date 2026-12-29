@@ -18,6 +18,7 @@ class LanTest(unittest.TestCase):
         self.assertEqual(client.post("/devices?action=issue", headers={"Origin":origin}).status_code, 200)
         self.assertIsNotNone(pair.code)
         self.assertEqual(client.get("/devices/qr").headers["content-type"], "image/svg+xml")
+        self.assertIn("notificationclick",client.get("/notify.js").text)
 
     def test_address(self):
         for value in ("0.0.0.0/0","8.8.8.8/24","192.168.1.2/1","127.0.0.1/8"):
@@ -31,6 +32,7 @@ class LanTest(unittest.TestCase):
         protect(app,pair)
         client = TestClient(app,base_url=pair.origin,client=("192.168.1.3",1234))
         self.assertEqual(client.get("/health").status_code,403)
+        self.assertEqual(client.get("/notify.js").status_code,403)
         outside = TestClient(app,base_url=pair.origin,client=("192.168.2.3",1234))
         self.assertEqual(outside.get("/").status_code,403)
         self.assertEqual(client.get("/").headers["referrer-policy"],"same-origin")

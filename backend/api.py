@@ -72,7 +72,23 @@ def digest(token):
 
 def create_app(url=None):
     url = url or os.environ["ZX_DATABASE_URL"]
-    app = FastAPI(title="知行 · 本地同步实验", version="2.0.0-alpha.1")
+    app = FastAPI(title="知行 · 本地同步实验", version="2.0.0")
+
+    @app.get("/notify.js", include_in_schema=False)
+    def notification_worker():
+        return Response(Path(__file__).with_name("notify.js").read_bytes(),media_type="application/javascript")
+
+    @app.get("/app.webmanifest", include_in_schema=False)
+    def manifest():
+        return JSONResponse({"name":"知行档案","short_name":"知行","start_url":"/","display":"standalone",
+            "background_color":"#0e1014","theme_color":"#171a20",
+            "icons":[{"src":"/icon.png","sizes":"1024x1024","type":"image/png"}]},
+            media_type="application/manifest+json")
+
+    @app.get("/icon.png", include_in_schema=False)
+    def icon():
+        return Response((Path(__file__).resolve().parents[1]/"mobile/brand/icon.png").read_bytes(),
+                        media_type="image/png")
 
     def limit(subject, maximum):
         # 独立提交：失败登录回滚时不能把计数一起回滚。
@@ -90,6 +106,9 @@ def create_app(url=None):
         if not page.exists():
             raise HTTPException(503, "请先运行 npm.cmd run build")
         html = page.read_text(encoding="utf8").replace("connect-src 'none'", "connect-src 'self'", 1)
+        html=html.replace("connect-src 'self'", "connect-src 'self'; worker-src 'self'; manifest-src 'self'", 1)
+        html=html.replace("img-src data:", "img-src data: 'self'", 1).replace("</head>",
+            '<link rel="manifest" href="/app.webmanifest"><link rel="apple-touch-icon" href="/icon.png"></head>',1)
         role=getattr(app.state,"lan_role","local")
         return HTMLResponse(html.replace("<head>", f'<head><meta name="zx-sync" content="{role}">', 1),
                             headers={"X-Frame-Options":"DENY"})

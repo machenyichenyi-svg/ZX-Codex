@@ -460,6 +460,11 @@ header {
 .phone-dock { display:none }
 .sync-panel { margin-bottom:var(--gap); overflow-wrap:anywhere; font-size:14px }
 .sync-panel .actions { justify-content:space-between; flex-wrap:wrap }
+@media (max-width:480px) {
+  .sync-panel .actions button,.auth-side .more { min-height:44px;display:inline-flex;align-items:center }
+  .auth-side select { min-width:0;font-size:16px;text-overflow:ellipsis }
+  .sync-panel .actions span { min-width:0;flex:1 1 155px }
+}
 .sync-panel .stack { margin-top:12px }
 @media(max-width: 768px) {
   .phone-dock {

@@ -82,7 +82,9 @@ def page(body,status=200):
     <style>*{box-sizing:border-box}body{margin:0;background:#0e1014;color:#eef2f6;font:16px/1.6 system-ui}
     main{margin:6vh auto;width:min(92%,470px);padding:26px;background:#171a20;border-radius:20px}
     h1{font-size:24px;margin:0}p,small{color:#abb8c1;overflow-wrap:anywhere}a,b{color:#82ddc5}
-    img{display:block;width:185px;background:white;padding:5px;margin:18px auto}
+    img{display:block;width:min(100%,215px);background:white;padding:5px;margin:18px auto}
+    summary,button{cursor:pointer;min-height:44px}input{font-size:20px;text-align:center}
+    @media(max-width:480px){main{margin:3vh auto;padding:18px}button{min-height:50px}}
     button,input{width:100%;font:inherit;padding:12px;border:0;border-radius:10px;margin:6px 0}
     button{background:#82ddc5;color:#10201f;cursor:pointer}input{letter-spacing:4px}
     strong{display:block;font-size:30px;letter-spacing:5px;text-align:center;color:#82ddc5}
@@ -93,7 +95,7 @@ def page(body,status=200):
 
 def phone_page(error=False):
     return page(("<p>配对码错误或已失效，请在电脑上重新生成。</p>" if error else "")+
-        """<p>请输入电脑上生成的 8 位配对码。</p><form method="post" action="/pair">
+        """<p>连接电脑 · 第 1 步 / 共 2 步</p><p>在电脑「连接手机」中生成 8 位配对码。</p><form method="post" action="/pair">
         <input name="code" aria-label="配对码" autocomplete="off" required inputmode="numeric" pattern="[0-9]{8}" maxlength="8">
         <button>连接电脑</button></form><small>仅限测试设备 · 配对有效期 8 小时</small>""",403 if error else 200)
 
@@ -107,6 +109,8 @@ def protect(app,pair):
             or request.headers.get("origin",pair.origin)!=pair.origin):
             return Response(status_code=403)
         path=request.url.path
+        if path in ("/app.webmanifest","/icon.png") and request.method=="GET":
+            return await call_next(request)
         if path=="/pair" and request.method=="POST":
             if request.headers.get("origin")!=pair.origin or not request.headers.get("content-length","").isdigit() or int(request.headers["content-length"])>128:
                 return Response(status_code=403)
@@ -121,7 +125,7 @@ def protect(app,pair):
             if path=="/" and request.method=="GET":
                 return phone_page()
             return Response(status_code=403)
-        if path not in ("/","/health") and not path.startswith("/v1/"):
+        if path not in ("/","/health","/notify.js") and not path.startswith("/v1/"):
             return Response(status_code=404)
         return await call_next(request)
 
@@ -165,7 +169,8 @@ def dashboard(app,pair,cert):
         <img src="/devices/qr" alt="手机连接地址"><b>{pair.origin}</b>
         {message}<form method="post" action="/devices?action=issue"><button>生成新配对码</button></form>
         <form method="post" action="/devices?action=clear"><button class="alt">撤销全部配对</button></form>
-        <a href="/devices">刷新授权数量</a> · <a href="/">返回知行</a>""")
+        <a href="/devices">刷新授权数量</a> · <a href="/">返回知行</a>
+        <details><summary>手机连不上？</summary>检查两端是否在同一专用 Wi-Fi，关闭访客网络隔离或换用家庭网络。确认电脑未休眠，专用网络允许本子网访问 TCP 8762。重启后需重新核对证书、扫码和配对。</details>""")
 
 
 def certificate(addr,folder):
@@ -194,7 +199,7 @@ def certificate(addr,folder):
     return ca.public_bytes(serialization.Encoding.DER)
 
 
-def run(addr):
+def run(addr,open_page=None):
     migrate(os.environ["ZX_DATABASE_URL"])
     pair=Pairing(addr)
     desk,phone=create_app(),create_app()
@@ -214,7 +219,15 @@ def run(addr):
             if not thread.is_alive() or monotonic()>deadline:
                 raise RuntimeError("手机端未启动，请检查网卡地址与 8762 端口。")
             thread.join(0.05)
-        uvicorn.run(desk,host="127.0.0.1",port=8761,proxy_headers=False,access_log=False)
+        desktop=uvicorn.Server(uvicorn.Config(desk,host="127.0.0.1",port=8761,proxy_headers=False,access_log=False))
+        if open_page:
+            def ready():
+                while not desktop.started and monotonic()<deadline:
+                    threading.Event().wait(0.1)
+                if desktop.started:
+                    open_page()
+            threading.Thread(target=ready,daemon=True).start()
+        desktop.run()
     finally:
         server.should_exit=True
         thread.join(5)

@@ -15,6 +15,22 @@ declare global {
 
 // 浏览器锁定后仅保留时间和数字摘要，不持有会话、任务或密钥。
 const timers = new Map<string,number>()
+async function sendWeb(body:string,tag:string) {
+  const title="知行 · 今日回顾"
+  if (document.querySelector('meta[name="zx-sync"]') && "serviceWorker" in navigator) {
+    try {
+      await navigator.serviceWorker.register("/notify.js")
+      const registration=await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<never>((_,reject)=>setTimeout(reject,5000))
+      ])
+      await registration.showNotification(title,{body,tag})
+      return
+    } catch { /* 不支持服务工作线程时尝试桌面通知 */ }
+  }
+  const n=new Notification(title,{body,tag})
+  n.onclick=()=>{window.focus();window.dispatchEvent(new Event("zx-review"))}
+}
 function scheduleWeb(owner:string, list:Notice[]) {
   clearTimeout(timers.get(owner))
   timers.delete(owner)
@@ -30,10 +46,7 @@ function scheduleWeb(owner:string, list:Notice[]) {
         return
       }
       if (today(alarm.at)===today()) {
-        try {
-          const n = new Notification("知行 · 今日回顾",{body:alarm.body,tag:owner})
-          n.onclick = ()=>{ window.focus(); window.dispatchEvent(new Event("zx-review")) }
-        } catch { /* 浏览器可能只支持服务工作线程通知，仍显示应用内回顾 */ }
+        void sendWeb(alarm.body,owner).catch(()=>window.dispatchEvent(new Event("zx-notify-error")))
       }
       next()
     }
@@ -46,6 +59,11 @@ function scheduleWeb(owner:string, list:Notice[]) {
 export function DailyAlert({blocked}:{blocked:boolean}) {
   const { book, now, pop, fileLabel } = useApp()
   const [warning, warn] = useState("")
+  useEffect(()=>{
+    const failed=()=>warn("系统通知发送失败，请检查浏览器权限。")
+    window.addEventListener("zx-notify-error",failed)
+    return ()=>window.removeEventListener("zx-notify-error",failed)
+  },[])
   const [owner, identify] = useState("")
   useEffect(()=>{
     let active = true
@@ -68,7 +86,6 @@ export function DailyAlert({blocked}:{blocked:boolean}) {
   useEffect(()=>{
     if (blocked || !owner) return
     const open = ()=>pop({type:"daily"})
-    window.addEventListener("zx-review",open)
     const check = ()=>{
       if (!time || document.hidden || today()!==now) return
       const key = "zx.daily."+owner
@@ -82,7 +99,7 @@ export function DailyAlert({blocked}:{blocked:boolean}) {
     }
     check()
     const timer = setInterval(check,10000)
-    return ()=>{clearInterval(timer);window.removeEventListener("zx-review",open)}
+    return ()=>clearInterval(timer)
   },[book,blocked,now,owner,time])
   return warning ? <p role="status" className="notice">{warning}</p> : null
 }
@@ -94,6 +111,14 @@ export function DailyReview() {
   const {items,done} = daily(book.rows,now)
   const pending = items.filter(t=>!t.doneOn)
   const tomorrow = shift(now,1)
+  async function testNotification() {
+    try {
+      if (!("Notification" in window) || await Notification.requestPermission()!=="granted")
+        return note("请在系统和浏览器中允许通知。")
+      await sendWeb("测试通知 · 点击打开今日回顾。","zx-test")
+      note("已提交通知，请查看系统通知栏。")
+    } catch { note("当前浏览器无法发送系统通知，请使用应用内回顾。") }
+  }
   async function configure(value:string) {
     let allowed = false
     if (value) {
@@ -118,8 +143,10 @@ export function DailyReview() {
         <label>每日提醒 · 北京时间<input type="time" value={time} onChange={e=>set(e.target.value)}/></label>
         <button disabled={busy || !time} className="primary" onClick={()=>configure(time)}>{book.profile.reviewTime ? "更新时间" : "开启提醒"}</button>
         {book.profile.reviewTime && <button disabled={busy} className="soft" onClick={()=>configure("")}>关闭提醒</button>}
+        {!window.zxNotify && <button disabled={busy} className="outline" onClick={testNotification}>测试通知</button>}
       </div>
       <small>{window.zxNotify ? "预排最近 30 个有计划的日期，打开应用时刷新。" : "网页需保持打开，后台休眠可能延迟。"} 无计划不提醒，系统通知不显示任务名。</small>
+      {document.querySelector('meta[content="phone"]') && <small>iPhone 请先添加到主屏幕，从主屏幕打开并配对后再允许通知。</small>}
       {(message || error) && <p role="status" className="notice">{error || message}</p>}
       <h3>{!items.length ? "今天没有安排" : !pending.length ? "今天的计划全部完成，做得好！" : "待完成 "+pending.length+" 项"}</h3>
       {pending.length>0 && <small>移到明天会保留时段并顺延截止日。重新安排可修改日期和时间。</small>}

@@ -1,4 +1,5 @@
 import { clock } from "./planner"
+import { retryDelay, connectionError } from "./reconnect"
 import { DailyAlert, DailyReview } from "./reminder-ui"
 import { exchange, type Choice, type Conflict } from "./sync"
 import { useState, useRef, useEffect, useCallback } from "react"
@@ -70,16 +71,43 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
     idle = useRef(Date.now())
   const [status, setStatus] = useState("等待同步")
   const [conflict, setConflict] = useState<Conflict>()
+  const [reviewRequested,requestReview] = useState(false)
+  useEffect(()=>{
+    const request=()=>requestReview(true)
+    window.addEventListener("zx-review",request)
+    return ()=>window.removeEventListener("zx-review",request)
+  },[])
+  useEffect(()=>{
+    if (!reviewRequested || busy || (layer && layer.type!=="daily")) return
+    requestReview(false)
+    show(false)
+    put({type:"daily"})
+  },[reviewRequested,busy,layer])
   const [retry, refreshSync] = useState(0)
   const decision = useRef<Choice | undefined>(undefined)
   const syncing = useRef(false)
+  const failures = useRef(0)
   const pendingSettings = useRef(false)
   useEffect(()=>{
     if (!session.link || layer || conflict) return
     const link=session.link
     let stopped=false
+    let timer:number
+    function schedule(ms:number) {
+      clearTimeout(timer)
+      if (!stopped) timer=window.setTimeout(run,ms)
+    }
+    function offline() {
+      setStatus("网络已断开 · 本机保留修改，联网后自动同步")
+      schedule(3000)
+    }
+    function resume() {
+      if (!document.hidden) schedule(100)
+    }
     async function run() {
-      if (wait.current || stopped) return
+      if (stopped) return
+      if (wait.current) return schedule(1000)
+      // 即使系统报告无互联网，专用 Wi-Fi 内仍可能连到电脑。
       syncing.current=true
       wait.current=true
       working(true)
@@ -90,11 +118,16 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
         if(stopped) return
         if(result.book!==session.book) update(await persist(session,result.book))
         decision.current=undefined
+        failures.current=0
         setConflict(result.conflict)
         setStatus(result.conflict?"有修改冲突":result.book.sync?.full?"完整档案已同步":"目标与行动已同步")
       } catch(e) {
-        setStatus(safeMessage(e,e instanceof Error && e.name==="Error" ? e.message : "同步未完成，保留本机副本，稍后重试"))
+        if (connectionError(e)) {
+          failures.current++
+          setStatus("连接中断 · 已保留本机副本，"+retryDelay(failures.current)/1000+" 秒后重试")
+        } else setStatus(safeMessage(e,e instanceof Error && e.name==="Error" ? e.message : "同步未完成，保留本机副本，稍后重试"))
       } finally {
+        schedule(retryDelay(failures.current))
         syncing.current=false
         wait.current=false
         working(false)
@@ -104,16 +137,18 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
         }
       }
     }
-    const tick=setInterval(run,15000)
-    const first=setTimeout(run,350)
-    window.addEventListener("online",run)
-    window.addEventListener("focus",run)
+    schedule(350)
+    window.addEventListener("online",resume)
+    window.addEventListener("offline",offline)
+    window.addEventListener("focus",resume)
+    document.addEventListener("visibilitychange",resume)
     return ()=>{
       stopped=true
-      clearInterval(tick)
-      clearTimeout(first)
-      window.removeEventListener("online",run)
-      window.removeEventListener("focus",run)
+      clearTimeout(timer)
+      window.removeEventListener("online",resume)
+      window.removeEventListener("offline",offline)
+      window.removeEventListener("focus",resume)
+      document.removeEventListener("visibilitychange",resume)
     }
   },[session,layer,conflict,retry])
   const pop = (x: Layer | null) => {
@@ -131,7 +166,10 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
       nav(hashPage())
       show(false)
       window.scrollTo(0, 0)
-      if (location.hash === "#capture") {
+      if (location.hash === "#daily") {
+        put({type:"daily"})
+        history.replaceState(null,"",location.href.split("#")[0])
+      } else if (location.hash === "#capture") {
         put({ type: "capture" })
         history.replaceState(null, "", location.href.split("#")[0])
       } else put(null)
