@@ -5,6 +5,9 @@ import { APP_NAME, BRAND_COLOR, isPhoneApp } from "./config"
 import { browserStore, safeMessage, type Session } from "./storage"
 import { login, register } from "./accounts"
 import Journal from "./journal"
+import { connect, logout, signUp } from "./sync"
+
+const server = !!document.querySelector('meta[name="zx-sync"]')
 
 const remembered = "zhixing.lastAccount"
 function lastAccount() {
@@ -50,6 +53,9 @@ function Secret({label,value,on,creating=false}:{label:string;value:string;on:(s
 
 function Gate({start}:{start:(s:Session)=>void}) {
   const [creating,setCreating]=useState(false)
+  const [mode,modeTo]=useState(server?"sync":"local")
+  const [secret,secretTo]=useState("")
+  const [copy,copyTo]=useState(false)
   const [name,setName]=useState(lastAccount)
   const [remember,setRemember]=useState(!!name)
   const [password,setPassword]=useState("")
@@ -73,6 +79,8 @@ function Gate({start}:{start:(s:Session)=>void}) {
     setRepeat("")
     setOld("")
     setFile(undefined)
+    secretTo("")
+    copyTo(false)
   }
   async function submit(e:FormEvent){
     e.preventDefault()
@@ -84,11 +92,13 @@ function Gate({start}:{start:(s:Session)=>void}) {
       if(creating){
         if(password!==repeat)throw Error("两次密码不一致。")
         if(source==="file" && !file)throw Error("请选择加密备份。")
-        await register(name,password,source==="empty"?undefined:{password:old,file:source==="file"?file:undefined})
+        if(mode==="sync") await signUp(name,password,secret)
+        else await register(name,password,source==="empty"?undefined:{password:old,file:source==="file"?file:undefined})
         switchMode(false)
         setNotice("注册成功，请输入新密码登录。")
       }else{
-        const session=await login(name,password)
+        const session=mode==="local" ? await login(name,password)
+          : await connect(name,password,secret,mode==="offline",copy && file ? {file,password:old}:undefined)
         try {
           if(remember)localStorage.setItem(remembered,name.trim())
           else localStorage.removeItem(remembered)
@@ -105,44 +115,58 @@ function Gate({start}:{start:(s:Session)=>void}) {
       <div className="auth-side">
         <form onSubmit={submit} key={String(creating)}>
           <fieldset disabled={busy}>
+            {server && <select aria-label="账号模式" value={mode} onChange={e=>{modeTo(e.target.value);switchMode(false)}}>
+              <option value="sync">计划同步 · 本机测试</option>
+              <option value="offline">离线解锁同步副本</option>
+              <option value="local">仅本机账号</option>
+            </select>}
             <div className="auth-tabs">
               <button type="button" aria-pressed={!creating} onClick={()=>creating&&switchMode(false)}>登录</button>
-              <button type="button" aria-pressed={creating} onClick={()=>!creating&&switchMode(true)}>注册</button>
+              {mode!=="offline" && <button type="button" aria-pressed={creating} onClick={()=>!creating&&switchMode(true)}>注册</button>}
             </div>
             <div className="auth-field">
               <UserRound size={18}/>
               <input required aria-label="账号" placeholder="账号" autoComplete="username"
                 value={name} onChange={e=>setName(e.target.value)} />
             </div>
-            <Secret label={creating?"设置密码（至少 10 位）":"密码"} value={password} on={setPassword} creating={creating}/>
+            {mode!=="offline" && <Secret label={creating?"设置密码（至少 10 位）":"密码"} value={password} on={setPassword} creating={creating}/>}
+            {mode!=="local" && <>
+              <Secret label="同步口令" value={secret} on={secretTo} creating={creating}/>
+              {creating && <small>另设至少 10 位同步口令，两端一致，不可找回。</small>}
+              {!creating && mode==="sync" && <>
+                <label className="rowcheck"><input type="checkbox" checked={copy} onChange={e=>copyTo(e.target.checked)}/>首次登录迁入加密备份中的目标和行动</label>
+                {copy && <><input type="file" required accept=".json" onChange={e=>setFile(e.target.files?.[0])}/>
+                  <Secret label="原备份密码" value={old} on={setOld}/></>}
+              </>}
+            </>}
             {creating ? <>
               <Secret label="确认密码" value={repeat} on={setRepeat} creating/>
-              <select aria-label="初始数据" value={source} onChange={e=>{setSource(e.target.value);setFile(undefined);setOld("");setError("")}}>
+              {mode==="local" && <select aria-label="初始数据" value={source} onChange={e=>{setSource(e.target.value);setFile(undefined);setOld("");setError("")}}>
                 <option value="empty">从空白开始</option>
                 {legacy && <option value="legacy">复制本机旧档案</option>}
                 <option value="file">从加密备份导入</option>
-              </select>
+              </select>}
               {source==="file" && <input type="file" required aria-label="加密备份" accept=".json,application/json"
                 onChange={e=>setFile(e.target.files?.[0])}/>}
               {source!=="empty" && <Secret key={source} label={source==="file"?"原备份密码":"原档案密码"} value={old} on={setOld}/>}
               <small>密码无法找回，请妥善保管并定期备份。</small>
             </> : <div className="auth-options">
               <label><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/>记住账号</label>
-              <button type="button" onClick={()=>switchMode(true,legacy?"legacy":"file")}>{legacy?"绑定本机旧档案":"用旧备份注册"}</button>
+              {mode==="local" && <button type="button" onClick={()=>switchMode(true,legacy?"legacy":"file")}>{legacy?"绑定本机旧档案":"用旧备份注册"}</button>}
             </div>}
             {notice && <small role="status">{notice}</small>}
             {error && <div role="alert" className="error">{error}</div>}
             <button className="auth-submit" type="submit">{busy?"处理中…":creating?"注册账号":"登录"}<ArrowRight size={18}/></button>
           </fieldset>
         </form>
-        <small className="auth-local"><ShieldCheck size={15}/>{isPhoneApp?"本机":"当前浏览器"}加密保存 · 不跨设备同步</small>
+        <small className="auth-local"><ShieldCheck size={15}/>{mode==="sync"?"仅同步目标和行动 · 请使用虚构数据":mode==="offline"?"本机副本 · 联网登录后同步":"本机加密保存 · 不跨设备同步"}</small>
       </div>
     </div>
   </main>
 }
 function App(){
   const [session,set]=useState<Session|null>(null)
-  return session?<Journal initial={session} leave={()=>set(null)}/>:<Gate start={set}/>
+  return session?<Journal initial={session} leave={()=>{if(session.link) void logout(session.link);set(null)}}/>:<Gate start={set}/>
 }
 document.documentElement.style.setProperty("--green", BRAND_COLOR)
 document.title = APP_NAME + " · 本地版"

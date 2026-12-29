@@ -21,6 +21,7 @@ export async function register(name: string, password: string, source?: Source) 
     const raw = source.file ? await readArchiveFile(source.file) : await browserStore.read()
     if (!raw) throw Error("未找到旧档案，请选择加密备份。")
     book = (await openArchive(raw, source.password, true)).book
+    delete book.sync
   }
   const raw = await seal(JSON.stringify(migrate(book)), await derive(password))
   try {

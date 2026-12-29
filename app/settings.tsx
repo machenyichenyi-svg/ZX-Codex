@@ -62,7 +62,7 @@ export function Settings({store}: {store: Store | null}) {
     fault("")
     try {
       if (mode === "export") {
-        const raw = await seal(JSON.stringify(book), await derive(pw))
+        const raw = await seal(JSON.stringify({...book,sync:undefined}), await derive(pw))
         if (window.zhixingSaveEncrypted) {
           await window.zhixingSaveEncrypted(raw, "知行备份-" + today() + "-" + Date.now() + ".json")
           go("main")
@@ -93,6 +93,7 @@ export function Settings({store}: {store: Store | null}) {
             await save(
               {
                 ...incoming,
+                sync:book.sync,
                 receipts: Array.from(
                   new Set([...(book.receipts || []), ...(incoming.receipts || [])]),
                 ),
@@ -136,7 +137,7 @@ export function Settings({store}: {store: Store | null}) {
                   : secret
                     ? isPhoneApp
                       ? "本机档案"
-                      : "本机账号 · " + fileLabel
+                      : book.sync ? fileLabel : "本机账号 · " + fileLabel
                     : "示例档案"}
               </h3>
               <p>
@@ -158,11 +159,11 @@ export function Settings({store}: {store: Store | null}) {
           </button>
           {secret && (
             <>
-              <button onClick={() => go("protect")}>
+              {!book.sync && <button onClick={() => go("protect")}>
                 <KeyRound />
                 {secret ? "修改登录密码" : "启用档案密码"}
                 <ChevronRight />
-              </button>
+              </button>}
               {secret && (
                 <button onClick={lock}>
                   <LockKeyhole />
@@ -276,6 +277,7 @@ export function Settings({store}: {store: Store | null}) {
                   将用「{incoming.profile.name || "未命名档案"}」的 {incoming.rows.length}{" "}
                   条记录替换当前的 {book.rows.length}{" "}
                   条记录及个人资料，保留当前登录密码。请先另存备份。
+                  {book.sync && "联网后目标与行动的替换、删除也会同步至其他设备。"}
                 </div>
                 <label className="rowcheck">
                   <input

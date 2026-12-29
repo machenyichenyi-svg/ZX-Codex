@@ -15,6 +15,7 @@ export type Kind = (typeof types)[number]
 export type Field = Record<string, string>
 export type Item = Field & { kind: Kind; id: string; day: string; title: string; text: string }
 export interface Book {
+  sync?: import("./sync.ts").Index
   schema: 1 | 2
   archiveId?: string
   profile: Field

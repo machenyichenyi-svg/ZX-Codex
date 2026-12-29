@@ -1,5 +1,6 @@
 import { clock } from "./planner"
 import { DailyAlert, DailyReview } from "./reminder-ui"
+import { exchange, type Choice, type Conflict } from "./sync"
 import { useState, useRef, useEffect, useCallback } from "react"
 import { TrainingWeek } from "./training-ui"
 import {
@@ -67,6 +68,49 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
   const [, refreshMinute] = useState(new Date().getMinutes())
   const wait = useRef(false),
     idle = useRef(Date.now())
+  const [status, setStatus] = useState("等待同步")
+  const [conflict, setConflict] = useState<Conflict>()
+  const [retry, refreshSync] = useState(0)
+  const decision = useRef<Choice | undefined>(undefined)
+  const syncing = useRef(false)
+  useEffect(()=>{
+    if (!session.link || layer || conflict) return
+    const link=session.link
+    let stopped=false
+    async function run() {
+      if (wait.current || stopped) return
+      syncing.current=true
+      wait.current=true
+      working(true)
+      setStatus("同步中…")
+      try {
+        if (await session.store?.read()!==session.raw) throw Error("其他窗口已修改档案，请锁定后重新登录。")
+        const result=await exchange(session.book,link,decision.current,()=>stopped)
+        if(stopped) return
+        if(result.book!==session.book) update(await persist(session,result.book))
+        decision.current=undefined
+        setConflict(result.conflict)
+        setStatus(result.conflict?"有修改冲突":"目标与行动已同步")
+      } catch(e) {
+        setStatus(safeMessage(e,e instanceof Error && e.name==="Error" ? e.message : "同步未完成，保留本机副本，稍后重试"))
+      } finally {
+        syncing.current=false
+        wait.current=false
+        working(false)
+      }
+    }
+    const tick=setInterval(run,15000)
+    const first=setTimeout(run,350)
+    window.addEventListener("online",run)
+    window.addEventListener("focus",run)
+    return ()=>{
+      stopped=true
+      clearInterval(tick)
+      clearTimeout(first)
+      window.removeEventListener("online",run)
+      window.removeEventListener("focus",run)
+    }
+  },[session,layer,conflict,retry])
   const pop = (x: Layer | null) => {
     if (wait.current) return
     show(false)
@@ -74,7 +118,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
     put(x)
   }
   const lock = useCallback(() => {
-    if (!wait.current) leave()
+    if (!wait.current || syncing.current) leave()
   }, [leave])
   useEffect(() => {
     const onRoute = () => {
@@ -143,6 +187,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
     fault("")
     try {
       const latest = await persist(session, b, pass)
+      if(session.link) setStatus("本机已保存，等待同步")
       update(latest)
       notify(demo ? "已更新示例，退出后清空" : msg)
       idle.current = Date.now()
@@ -310,6 +355,27 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
             </div>
           </header>
           <div className="body">
+            {book.sync && <section className="panel sync-panel">
+              <div className="actions">
+                <span role="status">{session.link ? status : "离线副本 · 重新联网登录后同步"}</span>
+                {session.link && !conflict && <button className="more" disabled={busy} onClick={()=>refreshSync(n=>n+1)}>立即同步</button>}
+              </div>
+              {conflict && <div className="stack">
+                <strong>同一计划有两份修改，选择要保留的版本</strong>
+                {(["local","remote"] as const).map(keep=>{
+                  const row=conflict[keep]
+                  const label=keep==="local"?"本机":"服务器"
+                  return <div key={keep}>
+                    <p>{label}：{row ? [row.title,row.day,row.begin,row.finish,row.due,row.doneOn?"已完成":"未完成",row.text].filter(Boolean).join(" · ") : "已删除"}</p>
+                    <button className="soft" disabled={busy} onClick={()=>{
+                      if(!confirm("保留"+label+"版本并同步到其他设备？")) return
+                      decision.current={conflict,keep}
+                      setConflict(undefined)
+                    }}>保留{label}版本</button>
+                  </div>
+                })}
+              </div>}
+            </section>}
             {!demo && <DailyAlert blocked={!!layer || busy || drawer}/>}
             {demo && (
               <div className="demo-bar">

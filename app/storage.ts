@@ -15,6 +15,7 @@ export interface Store {
   snapshot?(item: Snapshot): Promise<string>
 }
 export type Session = {
+  link?: import("./sync.ts").Link
   store: Store | null
   key: Key | null
   raw: string
@@ -167,7 +168,7 @@ export async function persist(session: Session, book: Book, key = session.key): 
       throw Error(writeDenied)
     throw e
   }
-  return { store: session.store, book, key, raw }
+  return { ...session, book, key, raw }
 }
 
 // Chromium 的用户授权文件接口。保存前先锁定写入，再与打开时的密文进行比较。

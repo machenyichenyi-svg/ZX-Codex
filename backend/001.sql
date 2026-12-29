@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS zx_accounts (
     password_hash text NOT NULL,
     revision bigint NOT NULL DEFAULT 0
 );
+ALTER TABLE zx_accounts ADD COLUMN IF NOT EXISTS key_check jsonb;
 CREATE TABLE IF NOT EXISTS zx_sessions (
     digest bytea PRIMARY KEY,
     account_id uuid NOT NULL REFERENCES zx_accounts ON DELETE CASCADE,

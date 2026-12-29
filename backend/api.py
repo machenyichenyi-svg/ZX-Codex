@@ -13,7 +13,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, HTMLResponse
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
@@ -56,6 +56,10 @@ class Parcel(BaseModel):
         return self
 
 
+class Registration(Credentials):
+    key_check: Parcel | None = None
+
+
 class Change(BaseModel):
     model_config = ConfigDict(extra="forbid")
     base: int = Field(strict=True, ge=0, le=2**53-1)
@@ -68,7 +72,16 @@ def digest(token):
 
 def create_app(url=None):
     url = url or os.environ["ZX_DATABASE_URL"]
-    app = FastAPI(title="知行 · 本地同步实验", version="1.6.0")
+    app = FastAPI(title="知行 · 本地同步实验", version="1.7.0")
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    def client():
+        page = Path(__file__).resolve().parents[1] / "知行.html"
+        if not page.exists():
+            raise HTTPException(503, "请先运行 npm.cmd run build")
+        html = page.read_text(encoding="utf8").replace("connect-src 'none'", "connect-src 'self'", 1)
+        return HTMLResponse(html.replace("<head>", '<head><meta name="zx-sync" content="local">', 1),
+                            headers={"X-Frame-Options":"DENY"})
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):
@@ -98,18 +111,19 @@ def create_app(url=None):
         return {"status":"ok"}
 
     @app.post("/v1/accounts", status_code=201)
-    def register(data: Credentials):
+    def register(data: Registration):
         hashed = hasher.hash(data.password.get_secret_value())
         with psycopg.connect(url) as db:
-            if not db.execute("INSERT INTO zx_accounts(id,name,password_hash) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
-                              (uuid4(),data.name,hashed)).rowcount:
+            check = Jsonb(data.key_check.model_dump()) if data.key_check else None
+            if not db.execute("INSERT INTO zx_accounts(id,name,password_hash,key_check) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                              (uuid4(),data.name,hashed,check)).rowcount:
                 raise HTTPException(409,"账号已存在")
         return {"name":data.name}
 
     @app.post("/v1/sessions")
     def login(data: Credentials):
         with psycopg.connect(url) as db:
-            row = db.execute("SELECT id,password_hash FROM zx_accounts WHERE name=%s",(data.name,)).fetchone()
+            row = db.execute("SELECT id,password_hash,key_check FROM zx_accounts WHERE name=%s",(data.name,)).fetchone()
             try:
                 hasher.verify(row[1] if row else dummy, data.password.get_secret_value())
             except VerifyMismatchError:
@@ -119,7 +133,7 @@ def create_app(url=None):
             token = secrets.token_urlsafe(32)
             db.execute("DELETE FROM zx_sessions WHERE expires_at<=now()")
             db.execute("INSERT INTO zx_sessions VALUES (%s,%s,now()+interval '12 hours')",(digest(token),row[0]))
-        return {"token":token}
+        return {"token":token, "key_check":row[2], "owner":row[0].hex}
 
     @app.delete("/v1/sessions/current", status_code=204)
     def logout(auth=Depends(session)):
