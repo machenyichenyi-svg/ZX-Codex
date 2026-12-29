@@ -253,7 +253,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
                       ? "本地文件"
                       : isPhoneApp
                         ? "本机档案"
-                        : "浏览器档案"}
+                        : session.store?.name}
                 </small>
               </div>
               <Ellipsis size={19} />

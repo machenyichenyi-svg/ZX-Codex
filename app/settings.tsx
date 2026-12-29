@@ -106,7 +106,7 @@ export function Settings() {
     main: "设置与备份",
     export: "导出加密备份",
     import: "恢复备份",
-    protect: secret ? "修改档案密码" : "启用档案密码",
+    protect: secret ? "修改登录密码" : "启用档案密码",
   }[mode]
   const disabled = working || busy
   return (
@@ -122,7 +122,7 @@ export function Settings() {
                   : secret
                     ? isPhoneApp
                       ? "本机档案"
-                      : "浏览器档案"
+                      : "本机账号 · " + fileLabel
                     : "示例档案"}
               </h3>
               <p>
@@ -146,7 +146,7 @@ export function Settings() {
             <>
               <button onClick={() => go("protect")}>
                 <KeyRound />
-                {secret ? "修改档案密码" : "启用档案密码"}
+                {secret ? "修改登录密码" : "启用档案密码"}
                 <ChevronRight />
               </button>
               {secret && (

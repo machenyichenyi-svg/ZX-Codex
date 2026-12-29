@@ -1,311 +1,148 @@
-import { useState, type FormEvent } from "react"
+import { useEffect, useState, type FormEvent } from "react"
 import { createRoot } from "react-dom/client"
-import {
-  LockKeyhole,
-  FolderOpen,
-  FilePlus2,
-  Monitor,
-  ChevronRight,
-  ArrowLeft,
-  HardDrive,
-  FlaskConical,
-} from "lucide-react"
+import { ArrowRight, Eye, EyeOff, KeyRound, ShieldCheck, UserRound } from "lucide-react"
 import { APP_NAME, BRAND_COLOR, isPhoneApp } from "./config"
-import { preview } from "./demo"
+import { browserStore, safeMessage, type Session } from "./storage"
+import { login, register } from "./accounts"
 import Journal from "./journal"
-import {
-  type Store,
-  type Session,
-  canPick,
-  pickNew,
-  pickExisting,
-  newVault,
-  importBackup,
-  readVault,
-  browserStore,
-  safeMessage,
-} from "./storage"
 
-const quickKey = "zhixing.quickBrowser"
-function quickStore() {
-  try {
-    return localStorage.getItem(quickKey) === "yes" ? browserStore : null
-  } catch {
-    return null
-  }
+const remembered = "zhixing.lastAccount"
+function lastAccount() {
+  try { return localStorage.getItem(remembered) || "" } catch { return "" }
 }
-type Choice = "start" | "newfile" | "newbrowser" | "unlock" | "import"
-function Gate({ last, start }: { last: Store | null; start: (s: Session) => void }) {
-  const [store, select] = useState<Store | null>(last)
-  const [mode, go] = useState<Choice>(last ? "unlock" : "start")
-  const [backup, setBackup] = useState<File>()
-  const importing = mode === "import"
-  const [password, pw] = useState(""),
-    [repeat, pw2] = useState(""),
-    [busy, work] = useState(false),
-    [error, issue] = useState("")
-  const file = !isPhoneApp && canPick(),
-    cryptoOK = !!globalThis.crypto?.subtle
-  const creating = mode === "newfile" || mode === "newbrowser"
-  function reset(m: Choice) {
-    setBackup(undefined)
-    issue("")
-    pw("")
-    pw2("")
-    go(m)
+
+function Landscape() {
+  return <div className="auth-art">
+    <div className="auth-brand"><img src="/favicon.svg" alt="" />知行</div>
+    <svg viewBox="0 0 460 600" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+      <defs>
+        <radialGradient id="mist"><stop stopColor="#69dfc0" stopOpacity=".35"/><stop offset="1" stopColor="#286158" stopOpacity="0"/></radialGradient>
+        <linearGradient id="dawn" x2="0" y2="1"><stop stopColor="#effff0"/><stop offset="1" stopColor="#89d8bd"/></linearGradient>
+      </defs>
+      <circle cx="292" cy="330" r="267" fill="url(#mist)"/>
+      <circle cx="292" cy="330" r="55" fill="url(#dawn)"/>
+      {["M-10 354 Q42 371 123 321 T252 332 T470 294",
+        "M-10 368 Q88 278 203 383 T470 333",
+        "M-10 463 Q97 393 182 421 T347 389 T470 366",
+        "M-10 417 Q92 376 206 467 T470 435",
+        "M-10 580 Q129 455 250 513 T470 472"].map((path,i)=>
+        <g key={path}>
+          <path d={path+" V640 H-10Z"} fill={["#285750","#1c413f","#143534","#102a2c","#0b2023"][i]}/>
+          {Array.from({length:42},(_,j)=><path key={j} d={path} fill="none" stroke="#80dac1"
+            strokeWidth=".8" opacity={.58/(1+j*.13)} transform={`translate(0 ${j*4}) skewX(${j*.19})`}/>)}
+        </g>)}
+    </svg>
+    <div className="auth-motto">想清楚，<br/>做出来。</div>
+  </div>
+}
+
+function Secret({label,value,on,creating=false}:{label:string;value:string;on:(s:string)=>void;creating?:boolean}) {
+  const [show,toggle] = useState(false)
+  return <div className="auth-field">
+    <KeyRound size={18}/>
+    <input aria-label={label} placeholder={label} required type={show?"text":"password"}
+      autoComplete={creating?"new-password":"current-password"} value={value} onChange={e=>on(e.target.value)}/>
+    <button type="button" aria-label={(show?"隐藏":"显示")+label} onClick={()=>toggle(!show)}>
+      {show?<EyeOff size={18}/>:<Eye size={18}/>}
+    </button>
+  </div>
+}
+
+function Gate({start}:{start:(s:Session)=>void}) {
+  const [creating,setCreating]=useState(false)
+  const [name,setName]=useState(lastAccount)
+  const [remember,setRemember]=useState(!!name)
+  const [password,setPassword]=useState("")
+  const [repeat,setRepeat]=useState("")
+  const [legacy,setLegacy]=useState(false)
+  const [source,setSource]=useState("empty")
+  const [old,setOld]=useState("")
+  const [file,setFile]=useState<File>()
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState("")
+  const [notice,setNotice]=useState("")
+  useEffect(()=>{
+    browserStore.read().then(raw=>setLegacy(!!raw)).catch(()=>setError("本机存储不可用，请使用常规浏览器窗口。"))
+  },[])
+  function switchMode(create:boolean,from="empty"){
+    setCreating(create)
+    setSource(from)
+    setError("")
+    setNotice("")
+    setPassword("")
+    setRepeat("")
+    setOld("")
+    setFile(undefined)
   }
-  async function choose(browser: boolean) {
-    work(true)
-    issue("")
+  async function submit(e:FormEvent){
+    e.preventDefault()
+    if(busy)return
+    setError("")
+    setNotice("")
+    setBusy(true)
     try {
-      if (browser) {
-        select(browserStore)
-        reset((await browserStore.read()) ? "unlock" : "newbrowser")
-      } else {
-        const f = await pickExisting()
-        select(f)
-        reset("unlock")
-      }
-    } catch (e) {
-      if ((e as Error).name !== "AbortError")
-        issue(
-          browser
-            ? "此环境无法使用浏览器存储，请换用常规窗口，或使用文件模式。"
-            : "没能读取文件。请在独立的 Edge 或 Chrome 窗口打开并授予访问权限。",
-        )
-    } finally {
-      work(false)
-    }
-  }
-  async function enter(event: FormEvent) {
-    event.preventDefault()
-    if (busy) return
-    if (creating && (password.length < 10 || !password.trim() || repeat !== password)) {
-      issue("请设置至少 10 个字符的密码，两次输入要一致。")
-      return
-    }
-    work(true)
-    issue("")
-    try {
-      if (importing && backup) {
-        const session = await importBackup(backup, password)
+      if(creating){
+        if(password!==repeat)throw Error("两次密码不一致。")
+        if(source==="file" && !file)throw Error("请选择加密备份。")
+        await register(name,password,source==="empty"?undefined:{password:old,file:source==="file"?file:undefined})
+        switchMode(false)
+        setNotice("注册成功，请输入新密码登录。")
+      }else{
+        const session=await login(name,password)
         try {
-          localStorage.setItem(quickKey, "yes")
-        } catch {
-          // 无法记住入口时仍可以手动选择浏览器档案。
-        }
+          if(remember)localStorage.setItem(remembered,name.trim())
+          else localStorage.removeItem(remembered)
+        } catch { /* 记住账号不是解锁的必要条件 */ }
         start(session)
-      } else if (creating) {
-        const st = mode === "newfile" ? await pickNew() : browserStore
-        start(await newVault(st, password))
-      } else if (store) {
-        start(await readVault(store, password))
       }
-    } catch (e) {
-      if ((e as Error).name !== "AbortError")
-        issue(
-          safeMessage(
-            e,
-            importing ? "未能导入，请检查文件读取权限和浏览器存储空间。" : creating
-              ? "未能创建。请换一个允许写入的文件夹和新文件名，或改用浏览器档案。"
-              : "无法解锁。请检查文件和密码，确认文件未被移动或损坏。",
-          ),
-        )
-    } finally {
-      work(false)
-    }
+    }catch(e){
+      setError(safeMessage(e,e instanceof Error && e.name==="Error"?e.message:"操作未完成，请检查浏览器存储权限。"))
+    }finally{setBusy(false)}
   }
-  return (
-    <main className="entry">
-      <div className="entry-box">
-        <div className="entry-heading">
-          <img src="/favicon.svg" alt="" />
-          {APP_NAME}
-          <small>本地版</small>
-        </div>
-        {mode === "start" ? (
-          <>
-            <h1>打开我的档案</h1>
-            <p>记录生活，回顾进展，安排下一步。</p>
-            <div className="entry-actions">
-              {cryptoOK && !isPhoneApp && (
-                <button className="outline" disabled={busy} onClick={() => reset("import")}>
-                  <FolderOpen size={19} />从备份建立浏览器档案
-                </button>
-              )}
-              {cryptoOK && file && (
-                <>
-                  <button disabled={busy} className="primary" onClick={() => choose(false)}>
-                    <FolderOpen size={19} />
-                    打开档案文件
-                  </button>
-                  <button disabled={busy} className="outline" onClick={() => reset("newfile")}>
-                    <FilePlus2 size={19} />
-                    新建档案文件
-                  </button>
-                </>
-              )}
-              {cryptoOK && (
-                <button
-                  className={file ? "entry-choice" : "primary"}
-                  disabled={busy}
-                  onClick={() => choose(true)}
-                >
-                  <Monitor size={18} />
-                  {isPhoneApp ? "使用本机档案" : "使用浏览器档案"}
-                  {file && <ChevronRight size={16} />}
-                </button>
-              )}
-              <button
-                className="entry-choice"
-                disabled={busy}
-                onClick={() => start({ book: preview(), key: null, store: null, raw: "" })}
-              >
-                <FlaskConical size={18} />
-                体验示例<small>退出即清空</small>
-              </button>
+  return <main className="auth-page">
+    <div className="auth-shell">
+      <Landscape/>
+      <div className="auth-side">
+        <form onSubmit={submit} key={String(creating)}>
+          <fieldset disabled={busy}>
+            <div className="auth-tabs">
+              <button type="button" aria-pressed={!creating} onClick={()=>creating&&switchMode(false)}>登录</button>
+              <button type="button" aria-pressed={creating} onClick={()=>!creating&&switchMode(true)}>注册</button>
             </div>
-            {!cryptoOK ? (
-              <p className="error">
-                当前环境无法加密。请在电脑上用新版 Edge 或 Chrome
-                打开本地文件，或按教程启动本机服务。
-              </p>
-            ) : (
-              <div className="entry-info">
-                <HardDrive size={18} />
-                <span>
-                  {isPhoneApp
-                    ? "加密档案保存在本机。卸载或清理应用前，请先另存加密备份。"
-                    : file
-                      ? "推荐新建加密文件，保存在项目文件夹之外。下次打开同一个文件即可继续。"
-                      : "当前浏览器未提供文件选择接口。浏览器档案只保存在此浏览器中，请定期导出备份。"}
-                </span>
-              </div>
-            )}
-          </>
-        ) : (
-          <>
-            <h1>
-              {importing ? "导入加密备份" : creating
-                ? mode === "newfile"
-                  ? "新建档案文件"
-                  : isPhoneApp
-                    ? "新建本机档案"
-                    : "新建浏览器档案"
-                : "解锁档案"}
-            </h1>
-            <p>
-              {importing
-                ? "只在本机创建加密副本，不修改原文件或覆盖已有档案。下次在同一浏览器打开此网页，只需输入备份密码。清理浏览器数据前请导出新备份。"
-                : creating
-                ? mode === "newfile"
-                  ? "设置密码后，请选择一个新的 JSON 文件。以后的修改会直接写进它。"
-                  : isPhoneApp
-                    ? "档案仅保存在此设备的应用内，卸载前请另存备份。"
-                    : "只存于当前浏览器与地址。清理浏览器数据、移动网页或退出隐私窗口可能导致记录丢失。"
-                : store?.type === "file"
-                  ? "网站下载的备份，请输入导出时设置的备份密码，不一定是网站登录密码。建议打开副本，保存修改会写入所选文件。"
-                  : "输入本机的档案密码。"}
-            </p>
-            {mode === "unlock" && (
-              <div className="file-label">
-                <LockKeyhole size={16} />
-                {isPhoneApp ? "本机档案" : store?.name}
-              </div>
-            )}
-            <form className="entry-form" onSubmit={enter}>
-              {importing && (
-                <label>选择网站导出的 JSON 备份
-                  <input type="file" accept=".json,application/json" required disabled={busy}
-                    onChange={e => setBackup(e.target.files?.[0])} />
-                </label>
-              )}
-              <label>
-                {importing ? "导出时设置的备份密码" : creating ? "设置档案密码" : store?.type === "file" ? "档案密码或备份密码" : "档案密码"}
-                <input
-                  type="password"
-                  autoFocus
-                  required
-                  value={password}
-                  disabled={busy}
-                  onChange={(e) => pw(e.target.value)}
-                  autoComplete={creating ? "new-password" : "current-password"}
-                  placeholder={creating ? "至少 10 个字符" : "请输入档案密码"}
-                />
-              </label>
-              {creating && (
-                <>
-                  <label>
-                    再次输入密码
-                    <input
-                      type="password"
-                      required
-                      autoComplete="new-password"
-                      disabled={busy}
-                      value={repeat}
-                      onChange={(e) => pw2(e.target.value)}
-                    />
-                  </label>
-                  <p className="gate-tip">没有密码找回服务。请保管好密码，并定期另存加密备份。</p>
-                </>
-              )}
-              <button className="primary" disabled={busy}>
-                {busy
-                  ? "处理中…"
-                  : importing ? "导入并打开" : mode === "newfile"
-                    ? "选择位置并创建"
-                    : creating
-                      ? isPhoneApp
-                        ? "创建本机档案"
-                        : "创建浏览器档案"
-                      : "解锁"}
-              </button>
-              <button
-                className="ghost"
-                disabled={busy}
-                type="button"
-                onClick={() => {
-                  if (store === browserStore) {
-                    try { localStorage.removeItem(quickKey) } catch {}
-                  }
-                  select(null)
-                  reset("start")
-                }}
-              >
-                <ArrowLeft size={16} />
-                返回
-              </button>
-            </form>
-          </>
-        )}
-        {error && (
-          <div role="alert" className="error">
-            {error}
-          </div>
-        )}
+            <div className="auth-field">
+              <UserRound size={18}/>
+              <input required aria-label="账号" placeholder="账号" autoComplete="username"
+                value={name} onChange={e=>setName(e.target.value)} />
+            </div>
+            <Secret label={creating?"设置密码（至少 10 位）":"密码"} value={password} on={setPassword} creating={creating}/>
+            {creating ? <>
+              <Secret label="确认密码" value={repeat} on={setRepeat} creating/>
+              <select aria-label="初始数据" value={source} onChange={e=>{setSource(e.target.value);setFile(undefined);setOld("");setError("")}}>
+                <option value="empty">从空白开始</option>
+                {legacy && <option value="legacy">复制本机旧档案</option>}
+                <option value="file">从加密备份导入</option>
+              </select>
+              {source==="file" && <input type="file" required aria-label="加密备份" accept=".json,application/json"
+                onChange={e=>setFile(e.target.files?.[0])}/>}
+              {source!=="empty" && <Secret key={source} label={source==="file"?"原备份密码":"原档案密码"} value={old} on={setOld}/>}
+              <small>密码无法找回，请妥善保管并定期备份。</small>
+            </> : <div className="auth-options">
+              <label><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/>记住账号</label>
+              <button type="button" onClick={()=>switchMode(true,legacy?"legacy":"file")}>{legacy?"绑定本机旧档案":"用旧备份注册"}</button>
+            </div>}
+            {notice && <small role="status">{notice}</small>}
+            {error && <div role="alert" className="error">{error}</div>}
+            <button className="auth-submit" type="submit">{busy?"处理中…":creating?"注册账号":"登录"}<ArrowRight size={18}/></button>
+          </fieldset>
+        </form>
+        <small className="auth-local"><ShieldCheck size={15}/>{isPhoneApp?"本机":"当前浏览器"}加密保存 · 不跨设备同步</small>
       </div>
-      <div className="local-mark">
-        <LockKeyhole size={14} />
-        本地加密 · 不自动同步
-      </div>
-    </main>
-  )
+    </div>
+  </main>
 }
-
-function App() {
-  const [session, set] = useState<Session | null>(null)
-  const [last, remember] = useState<Store | null>(quickStore)
-  return session ? (
-    <Journal
-      initial={session}
-      leave={() => {
-        remember(session.store)
-        set(null)
-      }}
-    />
-  ) : (
-    <Gate last={last} start={set} />
-  )
+function App(){
+  const [session,set]=useState<Session|null>(null)
+  return session?<Journal initial={session} leave={()=>set(null)}/>:<Gate start={set}/>
 }
 document.documentElement.style.setProperty("--green", BRAND_COLOR)
 document.title = APP_NAME + " · 本地版"

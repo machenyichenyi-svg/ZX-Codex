@@ -231,13 +231,13 @@ function database(): Promise<IDBDatabase> {
     req.onblocked = () => reject(Error("数据库忙"))
   })
 }
-async function access(change?: { next: string; expected: string }): Promise<string> {
+async function access(key: string, change?: { next: string; expected: string }): Promise<string> {
   const db = await database()
   try {
     return await new Promise<string>((resolve, reject) => {
       const tx = db.transaction("book", change ? "readwrite" : "readonly")
       const obj = tx.objectStore("book")
-      const get = obj.get("single")
+      const get = obj.get(key)
       let raw = "",
         stale = false
       get.onsuccess = () => {
@@ -248,7 +248,7 @@ async function access(change?: { next: string; expected: string }): Promise<stri
           tx.abort()
           return
         }
-        obj.put(change.next, "single")
+        obj.put(change.next, key)
       }
       tx.onabort = () => reject(stale ? Error(conflict) : tx.error)
       tx.oncomplete = () => resolve(raw)
@@ -257,12 +257,15 @@ async function access(change?: { next: string; expected: string }): Promise<stri
     db.close()
   }
 }
-export const browserStore: Store = {
-  type: "browser",
-  name: "此浏览器的本地档案",
-  read: () => access(),
-  async write(next, expected) {
-    checkParcel(next)
-    await access({ next, expected })
-  },
+export function browserSlot(key: string, name: string): Store {
+  return {
+    type: "browser",
+    name,
+    read: () => access(key),
+    async write(next, expected) {
+      checkParcel(next)
+      await access(key, { next, expected })
+    },
+  }
 }
+export const browserStore = browserSlot("single", "此浏览器的本地档案")
