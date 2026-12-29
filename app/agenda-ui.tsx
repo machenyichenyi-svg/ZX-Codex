@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react"
+import { Bell, ChevronLeft, ChevronRight, Plus } from "lucide-react"
 import { dateOf, monday, month, pretty, shift } from "./model"
 import { daily, overlaps } from "./agenda"
 import { Task, useApp } from "./ui"
@@ -30,6 +30,7 @@ export function Agenda() {
   return <section className="panel agenda">
     <div className="agenda-head">
       <h2>{day===now ? "今日行动" : "每日行动"}</h2>
+      <button className="more" onClick={()=>pop({type:"daily"})}><Bell size={16}/>今日回顾</button>
       <div className="agenda-switch">
         {["日","周","月"].map(m=><button key={m} aria-pressed={mode===m} onClick={()=>setMode(m)}>{m}</button>)}
       </div>

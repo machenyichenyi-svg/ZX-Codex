@@ -38,6 +38,7 @@ export const pages: Record<Page, string> = {
 }
 export type Layer = {
   type:
+    | "daily"
     | "capture"
     | "training"
     | "achievement"

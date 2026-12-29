@@ -457,6 +457,24 @@ header {
 .agenda-goal { margin-bottom:15px }
 .agenda-goal span { overflow-wrap:anywhere }
 .agenda-goal button { flex-shrink:0 }
+.phone-dock { display:none }
+@media(max-width: 768px) {
+  .phone-dock {
+    position:fixed; bottom:0; left:0; right:0; z-index:3;
+    display:grid; grid-template-columns:repeat(5,1fr);
+    padding:5px 4px calc(5px + env(safe-area-inset-bottom));
+    border-top:1px solid var(--line); background:var(--panel);
+  }
+  .phone-dock button {
+    display:grid; justify-items:center; align-content:center; gap:4px;
+    font-size:12px; min-height:54px; color:var(--muted);
+  }
+  .phone-dock svg { width:21px; height:21px }
+  .phone-dock [aria-current], .phone-dock button:nth-child(3) { color:var(--green) }
+  .shell main .body { padding-bottom:calc(88px + env(safe-area-inset-bottom)) }
+  .shell .toast { bottom:calc(78px + env(safe-area-inset-bottom)) }
+  .agenda-head { flex-wrap:wrap; gap:6px }
+}
 @media(max-width:520px) {
   .agenda-nav { gap:2px; font-size:13px }
   .agenda-nav button { min-width:32px }

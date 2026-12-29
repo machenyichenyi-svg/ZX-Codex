@@ -1,8 +1,10 @@
 import { clock } from "./planner"
+import { DailyAlert, DailyReview } from "./reminder-ui"
 import { useState, useRef, useEffect, useCallback } from "react"
 import { TrainingWeek } from "./training-ui"
 import {
   LayoutDashboard,
+  Bell,
   PanelLeft,
   History,
   Search,
@@ -308,6 +310,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
             </div>
           </header>
           <div className="body">
+            {!demo && <DailyAlert blocked={!!layer || busy || drawer}/>}
             {demo && (
               <div className="demo-bar">
                 <span>示例档案 · 退出后清空，请勿填写真实隐私</span>
@@ -338,6 +341,13 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
             )}
           </div>
         </main>
+        <div className="phone-dock" role="navigation" aria-label="常用功能">
+          <button aria-current={page==="home"?"page":undefined} onClick={()=>go("home")}><LayoutDashboard/>首页</button>
+          <button aria-current={page==="goal"?"page":undefined} onClick={()=>go("goal")}><Target/>计划</button>
+          <button onClick={()=>add("task")}><Plus/>新建行动</button>
+          <button onClick={()=>pop({type:"daily"})}><Bell/>今日回顾</button>
+          <button onClick={()=>show(true)}><Menu/>更多</button>
+        </div>
         {notice && (
           <div className="toast" role="status">
             <CheckCircle2 size={19} />
@@ -346,6 +356,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
         )}
       </div>
       {layer?.type === "achievement" && <AchievementEditor />}
+      {layer?.type === "daily" && <DailyReview />}
       {layer?.type === "capture" && <Capture />}
       {layer?.type === "training" && chosen && <TrainingWeek goal={chosen} />}
       {layer?.type === "create" && <Quick day={layer.day} />}
