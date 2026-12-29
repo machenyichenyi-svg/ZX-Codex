@@ -1,0 +1,73 @@
+"""仅针对独立测试库；随机虚构账号，绝不清空现有表。"""
+import os
+import secrets
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from api import create_app, migrate
+
+
+class SyncTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        url = os.environ["ZX_TEST_DATABASE_URL"]
+        if url == os.environ.get("ZX_DATABASE_URL"):
+            raise RuntimeError("请使用独立测试库")
+        migrate(url)
+        migrate(url)
+        cls.api = TestClient(create_app(url))
+
+    def setUp(self):
+        self.user = {"name": uuid4().hex, "password": secrets.token_urlsafe(18)}
+        self.assertEqual(self.api.post("/v1/accounts", json=self.user).status_code, 201)
+        self.pc = self.login(self.user)
+        self.path = "/v1/plans/" + uuid4().hex
+
+    def login(self, user):
+        token = self.api.post("/v1/sessions", json=user).json()["token"]
+        return {"Authorization": "Bearer " + token}
+
+    def put(self, headers, version, payload):
+        return self.api.put(self.path, headers=headers, json={"base": version, "payload": payload})
+
+    def changes(self, headers, after=0):
+        return self.api.get("/v1/plans", params={"after":after}, headers=headers).json()["items"]
+
+    def test_session(self):
+        self.assertEqual(self.api.get("/v1/plans").status_code,401)
+        self.assertEqual(self.api.post("/v1/accounts",json=self.user).status_code,409)
+        wrong = dict(self.user,password=secrets.token_urlsafe())
+        self.assertEqual(self.api.post("/v1/sessions",json=wrong).status_code,401)
+        self.assertEqual(self.api.delete("/v1/sessions/current",headers=self.pc).status_code,204)
+        self.assertEqual(self.api.get("/v1/plans",headers=self.pc).status_code,401)
+
+    def test_sync(self):
+        phone = self.login(self.user)
+        self.assertEqual(self.put(self.pc,0,"明文标题").status_code,422)
+        first = self.put(self.pc,0,packet()).json()
+        self.assertEqual(self.changes(phone),[first])
+        done = self.put(phone,first["revision"],packet()).json()
+        self.assertEqual(self.changes(self.pc,first["revision"]),[done])
+        self.assertEqual(self.put(self.pc,first["revision"],packet()).status_code,409)
+        deleted = self.put(phone,done["revision"],None).json()
+        self.assertIsNone(deleted["payload"])
+        self.assertEqual(self.changes(self.pc,done["revision"]),[deleted])
+        self.assertEqual(self.put(self.pc,0,packet()).status_code,409)
+
+    def test_isolation_and_parallel_write(self):
+        other = dict(self.user,name=uuid4().hex)
+        self.api.post("/v1/accounts",json=other)
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda _: self.put(self.pc,0,packet()).status_code, range(2)))
+        self.assertEqual(sorted(results),[200,409])
+        self.assertEqual(self.changes(self.login(other)),[])
+
+
+def packet():
+    # 只模拟密文封装，服务端没有解密密钥。
+    import base64
+    def random64(n):
+        return base64.b64encode(secrets.token_bytes(n)).decode()
+    return dict(format="ZX-1",salt=random64(16),iv=random64(12),cipher=random64(64))

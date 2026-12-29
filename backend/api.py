@@ -1,0 +1,159 @@
+"""知行：仅用于本地开发的独立同步 API。"""
+import base64
+import hashlib
+import os
+import secrets
+import unicodedata
+from pathlib import Path
+from typing import Literal
+from uuid import UUID, uuid4
+
+import psycopg
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+
+hasher = PasswordHasher()
+dummy = hasher.hash(secrets.token_urlsafe())
+
+
+def migrate(url):
+    with psycopg.connect(url) as db:
+        db.execute(Path(__file__).with_name("001.sql").read_text(encoding="utf8"))
+
+
+class Credentials(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=48)
+    password: SecretStr = Field(min_length=10, max_length=128)
+
+    @model_validator(mode="after")
+    def validate_fields(self):
+        self.name = unicodedata.normalize("NFKC", self.name.strip()).lower()
+        if not 1 <= len(self.name) <= 48 or not all(c.isalnum() or c in "_.@-" for c in self.name):
+            raise ValueError("账号格式不正确")
+        if not self.password.get_secret_value().strip():
+            raise ValueError("密码为空")
+        return self
+
+
+class Parcel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    format: Literal["ZX-1"]
+    salt: str = Field(max_length=24)
+    iv: str = Field(max_length=16)
+    cipher: str = Field(max_length=262144)
+
+    @model_validator(mode="after")
+    def check(self):
+        lengths = [len(base64.b64decode(x, validate=True)) for x in (self.salt,self.iv,self.cipher)]
+        if lengths[:2] != [16,12] or lengths[2] <= 16:
+            raise ValueError("密文封装错误")
+        return self
+
+
+class Change(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    base: int = Field(strict=True, ge=0, le=2**53-1)
+    payload: Parcel | None
+
+
+def digest(token):
+    return hashlib.sha256(token.encode()).digest()
+
+
+def create_app(url=None):
+    url = url or os.environ["ZX_DATABASE_URL"]
+    app = FastAPI(title="知行 · 本地同步实验", version="1.6.0")
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request, exc):
+        # 默认校验错误可能回显原始密码或错误传入的明文。
+        return JSONResponse({"detail":"请求格式不正确"}, status_code=422)
+
+    @app.middleware("http")
+    async def no_cache(request, call_next):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    def session(authorization: str = Header(default="")):
+        if not authorization.startswith("Bearer "):
+            raise HTTPException(401, "请登录")
+        key = digest(authorization[7:])
+        with psycopg.connect(url) as db:
+            row = db.execute("SELECT account_id FROM zx_sessions WHERE digest=%s AND expires_at>now()", (key,)).fetchone()
+        if not row:
+            raise HTTPException(401, "登录已失效")
+        return row[0], key
+
+    @app.get("/health")
+    def health():
+        with psycopg.connect(url) as db:
+            db.execute("SELECT 1 FROM zx_plans LIMIT 0")
+        return {"status":"ok"}
+
+    @app.post("/v1/accounts", status_code=201)
+    def register(data: Credentials):
+        hashed = hasher.hash(data.password.get_secret_value())
+        with psycopg.connect(url) as db:
+            if not db.execute("INSERT INTO zx_accounts(id,name,password_hash) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
+                              (uuid4(),data.name,hashed)).rowcount:
+                raise HTTPException(409,"账号已存在")
+        return {"name":data.name}
+
+    @app.post("/v1/sessions")
+    def login(data: Credentials):
+        with psycopg.connect(url) as db:
+            row = db.execute("SELECT id,password_hash FROM zx_accounts WHERE name=%s",(data.name,)).fetchone()
+            try:
+                hasher.verify(row[1] if row else dummy, data.password.get_secret_value())
+            except VerifyMismatchError:
+                raise HTTPException(401,"账号或密码错误") from None
+            if not row:
+                raise HTTPException(401,"账号或密码错误")
+            token = secrets.token_urlsafe(32)
+            db.execute("DELETE FROM zx_sessions WHERE expires_at<=now()")
+            db.execute("INSERT INTO zx_sessions VALUES (%s,%s,now()+interval '12 hours')",(digest(token),row[0]))
+        return {"token":token}
+
+    @app.delete("/v1/sessions/current", status_code=204)
+    def logout(auth=Depends(session)):
+        with psycopg.connect(url) as db:
+            db.execute("DELETE FROM zx_sessions WHERE digest=%s",(auth[1],))
+        return Response(status_code=204)
+
+    @app.get("/v1/plans")
+    def changes(after: int = Query(0, ge=0, le=2**53-1), auth=Depends(session)):
+        with psycopg.connect(url) as db:
+            rows = db.execute("""SELECT plan_id,revision,payload FROM zx_plans
+                WHERE account_id=%s AND revision>%s ORDER BY revision LIMIT 50""",(auth[0],after)).fetchall()
+        return {"items":[{"id":i.hex,"revision":v,"payload":p} for i,v,p in rows]}
+
+    @app.put("/v1/plans/{plan_id}")
+    def put(plan_id: UUID, change: Change, auth=Depends(session)):
+        owner = auth[0]
+        payload = change.payload.model_dump() if change.payload else None
+        with psycopg.connect(url) as db:
+            # 每账号串行分配修订号，避免后提交的小号被增量查询漏掉。
+            version = db.execute("""UPDATE zx_accounts SET revision=revision+1
+                WHERE id=%s RETURNING revision""",(owner,)).fetchone()[0]
+            old = db.execute("SELECT revision FROM zx_plans WHERE account_id=%s AND plan_id=%s",
+                             (owner,plan_id)).fetchone()
+            if change.base != (old[0] if old else 0) or (not old and payload is None):
+                raise HTTPException(409,"计划版本冲突，请拉取最新记录后再决定")
+            db.execute("""INSERT INTO zx_plans(account_id,plan_id,revision,payload)
+                VALUES (%s,%s,%s,%s) ON CONFLICT(account_id,plan_id) DO UPDATE
+                SET revision=excluded.revision,payload=excluded.payload,updated_at=now()""",
+                (owner,plan_id,version,Jsonb(payload) if payload else None))
+        return {"id":plan_id.hex,"revision":version,"payload":payload}
+
+    return app
+
+
+if __name__ == "__main__":
+    migrate(os.environ["ZX_DATABASE_URL"])

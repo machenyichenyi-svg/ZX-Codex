@@ -1,0 +1,21 @@
+CREATE TABLE IF NOT EXISTS zx_accounts (
+    id uuid PRIMARY KEY,
+    name text NOT NULL UNIQUE,
+    password_hash text NOT NULL,
+    revision bigint NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS zx_sessions (
+    digest bytea PRIMARY KEY,
+    account_id uuid NOT NULL REFERENCES zx_accounts ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS zx_session_expiry ON zx_sessions(expires_at);
+CREATE TABLE IF NOT EXISTS zx_plans (
+    account_id uuid NOT NULL REFERENCES zx_accounts ON DELETE CASCADE,
+    plan_id uuid NOT NULL,
+    revision bigint NOT NULL CHECK (revision > 0),
+    payload jsonb, -- NULL 是删除标记，使离线设备也能收到删除事件
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, plan_id),
+    UNIQUE (account_id, revision)
+);
