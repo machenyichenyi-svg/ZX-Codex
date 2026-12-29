@@ -14,8 +14,10 @@ import { Book, today } from "./model"
 import { openArchive, readArchiveFile, safeMessage, type Store, type Snapshot } from "./storage"
 import { derive, seal } from "./vault"
 import { useApp, Modal } from "./ui"
+import { revokeOthers, trash, restorePlan, type Link } from "./sync"
 type Mode = "main" | "protect" | "export" | "import"
-export function Settings({store}: {store: Store | null}) {
+export function Settings({store,link}: {store: Store | null;link?:Link}) {
+  const [deleted,showDeleted]=useState<Awaited<ReturnType<typeof trash>>>()
   const { book, save, secret, lock, storage, fileLabel, pop, error, busy } = useApp()
   const [history, list] = useState<Snapshot[] | null>(null)
   const [selected, select] = useState(0)
@@ -124,6 +126,14 @@ export function Settings({store}: {store: Store | null}) {
     protect: secret ? "修改登录密码" : "启用档案密码",
   }[mode]
   const disabled = working || busy
+  async function security(action:()=>Promise<void>) {
+    work(true)
+    fault("")
+    note("")
+    try { await action() }
+    catch(e) { fault(e instanceof Error && e.name==="Error" ? e.message : "操作未完成，请检查连接后重试。") }
+    finally { work(false) }
+  }
   return (
     <Modal title={title} small>
       {mode === "main" ? (
@@ -143,6 +153,8 @@ export function Settings({store}: {store: Store | null}) {
               <p>
                 {storage === "file"
                   ? "保存时需允许编辑「" + fileLabel + "」。请另外保留备份。"
+                  : book.sync
+                    ? "仅目标和行动参与同步。其他资料只保存在本机，请另存加密备份。退出其他设备不会清除其离线副本。"
                   : secret && isPhoneApp
                     ? "仅保存在当前应用中。清理应用或卸载前请另存一份加密备份。"
                     : secret
@@ -152,6 +164,25 @@ export function Settings({store}: {store: Store | null}) {
             </div>
           </div>
 
+          {link && <>
+            <button disabled={disabled} onClick={()=>security(async()=>{
+              if(!confirm("退出其他设备的同步登录？不会删除其本地副本。")) return
+              await revokeOthers(link)
+              note("已撤销其他设备的同步登录。")
+            })}><LogOut/>退出其他设备<ChevronRight/></button>
+            <button disabled={disabled} onClick={()=>security(async()=>{
+              showDeleted(deleted ? undefined : await trash(link))
+            })}><ShieldCheck/>同步回收站<ChevronRight/></button>
+            {deleted && <div className="stack">
+              <small>{deleted.length ? "近 30 天，最多显示最近 50 条。仅恢复所选记录。" : "暂无可恢复的同步记录。"}</small>
+              {deleted.map(entry=><button key={entry.id} disabled={disabled} onClick={()=>security(async()=>{
+                if(!confirm("恢复「"+entry.row.title+"」并同步至其他设备？")) return
+                await restorePlan(link,entry)
+                showDeleted(deleted.filter(x=>x.id!==entry.id))
+                note("已恢复到服务器，关闭设置后同步。")
+              })}>{entry.row.day} · {entry.row.title} · 恢复</button>)}
+            </div>}
+          </>}
           <button onClick={() => pop({ type: "profile" })}>
             <UserRoundPen />
             个人资料
@@ -248,14 +279,14 @@ export function Settings({store}: {store: Store | null}) {
             )}
             {!incoming && (
               <label>
-                {history ? "快照生成时的登录密码" : mode === "protect" ? "新档案密码" : "备份密码"}
+                {history ? (book.sync ? "同步口令" : "快照生成时的登录密码") : mode === "protect" ? "新档案密码" : "备份密码"}
                 <input
                   autoComplete={mode === "import" ? "current-password" : "new-password"}
                   type="password"
                   value={pw}
                   onChange={(e) => password(e.target.value)}
                   required
-                  placeholder={history ? "改密前的快照需用旧密码" : mode === "import" ? "输入导出时设置的密码" : "至少 10 个字符"}
+                  placeholder={history ? (book.sync ? "输入同步口令" : "改密前的快照需用旧密码") : mode === "import" ? "输入导出时设置的密码" : "至少 10 个字符"}
                 />
               </label>
             )}

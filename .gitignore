@@ -10,6 +10,9 @@ dist/
 *备份*.json
 *档案*.json
 *.db
+*.zxb
+*.pem
+*.key
 *.sqlite*
 *.pdf
 .DS_Store

@@ -73,6 +73,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
   const [retry, refreshSync] = useState(0)
   const decision = useRef<Choice | undefined>(undefined)
   const syncing = useRef(false)
+  const pendingSettings = useRef(false)
   useEffect(()=>{
     if (!session.link || layer || conflict) return
     const link=session.link
@@ -97,6 +98,10 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
         syncing.current=false
         wait.current=false
         working(false)
+        if (pendingSettings.current) {
+          pendingSettings.current=false
+          if (!stopped) pop({type:"settings"})
+        }
       }
     }
     const tick=setInterval(run,15000)
@@ -112,6 +117,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
     }
   },[session,layer,conflict,retry])
   const pop = (x: Layer | null) => {
+    if (syncing.current && x?.type==="settings") pendingSettings.current=true
     if (wait.current) return
     show(false)
     fault("")
@@ -430,7 +436,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
       {layer?.type === "profile" && <Profile />}
       {layer?.type === "day" && <Day day={layer.day!} />}
       {layer?.type === "resume" && <Resume />}
-      {layer?.type === "settings" && <Preferences store={session.store} />}
+      {layer?.type === "settings" && <Preferences store={session.store} link={session.link} />}
       {layer?.type === "detail" && chosen && <Detail key={chosen.id} r={chosen} />}
       {layer?.type === "edit" && layer.draft && <Editor original={layer.draft} />}
     </State.Provider>

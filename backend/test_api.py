@@ -35,6 +35,31 @@ class SyncTest(unittest.TestCase):
     def changes(self, headers, after=0):
         return self.api.get("/v1/plans", params={"after":after}, headers=headers).json()["items"]
 
+    def test_security(self):
+        phone = self.login(self.user)
+        self.assertEqual(self.api.delete("/v1/sessions/others",headers=self.pc).status_code,204)
+        self.assertEqual(self.api.get("/v1/plans",headers=phone).status_code,401)
+        self.assertEqual(self.changes(self.pc),[])
+        wrong = dict(self.user,password=secrets.token_urlsafe())
+        for _ in range(5):
+            self.assertEqual(self.api.post("/v1/sessions",json=wrong).status_code,401)
+        self.assertEqual(self.api.post("/v1/sessions",json=wrong).status_code,429)
+
+    def test_trash(self):
+        data = packet()
+        self.put(self.pc,0,data)
+        self.put(self.pc,1,None)
+        other = dict(self.user,name=uuid4().hex)
+        self.api.post("/v1/accounts",json=other)
+        def trash(headers):
+            return self.api.get("/v1/trash",headers=headers).json()["items"]
+        self.assertEqual(trash(self.login(other)),[])
+        deleted = trash(self.pc)[0]
+        self.assertEqual(deleted["payload"],data)
+        self.assertEqual(self.put(self.pc,deleted["revision"],data).status_code,200)
+        self.assertEqual(self.put(self.pc,deleted["revision"],data).status_code,409)
+        self.assertEqual(trash(self.pc),[])
+
     def test_session(self):
         self.assertEqual(self.api.get("/v1/plans").status_code,401)
         self.assertEqual(self.api.post("/v1/accounts",json=self.user).status_code,409)

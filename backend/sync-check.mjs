@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import "fake-indexeddb/auto"
 import { IDBFactory } from "fake-indexeddb"
-import { signUp, connect, exchange, logout } from "../app/sync.ts"
+import { signUp, connect, exchange, logout, trash, restorePlan, revokeOthers } from "../app/sync.ts"
 import { draft, prepare } from "../app/model.ts"
 import { persist } from "../app/storage.ts"
 import { seal, derive } from "../app/vault.ts"
@@ -46,6 +46,15 @@ const deletion=await exchange(edit(resolved.book,"再编辑"),back.link)
 assert.equal(deletion.conflict.remote,undefined)
 const accepted=await exchange(deletion.book,back.link,{conflict:deletion.conflict,keep:"remote"})
 assert.deepEqual(accepted.book.rows,[goal])
+const [entry]=await trash(back.link)
+assert.equal(entry.row.title,"离线编辑")
+await restorePlan(back.link,entry)
+await assert.rejects(restorePlan(back.link,entry),/已更新/)
+const recovered=await exchange(accepted.book,back.link)
+assert.equal(recovered.book.rows.find(t=>t.kind==="task").title,"离线编辑")
+assert.deepEqual(await trash(back.link),[])
+await revokeOthers(back.link)
+await assert.rejects(exchange(other,phone.link),/过期/)
 await Promise.all([pc,back,phone].map(s=>logout(s.link)))
 await assert.rejects(exchange(accepted.book,back.link),/过期/)
 console.log("通过：旧备份筛选、口令检查、离线修改、双端冲突选择、删除及注销")

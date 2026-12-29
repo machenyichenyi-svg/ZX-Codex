@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import psycopg
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, HTMLResponse
 from psycopg.types.json import Jsonb
@@ -72,7 +72,17 @@ def digest(token):
 
 def create_app(url=None):
     url = url or os.environ["ZX_DATABASE_URL"]
-    app = FastAPI(title="知行 · 本地同步实验", version="1.7.0")
+    app = FastAPI(title="知行 · 本地同步实验", version="1.8.0")
+
+    def limit(subject, maximum):
+        # 独立提交：失败登录回滚时不能把计数一起回滚。
+        with psycopg.connect(url) as db:
+            db.execute("DELETE FROM zx_attempts WHERE until_at<=now()")
+            count = db.execute("""INSERT INTO zx_attempts VALUES (%s,1,now()+interval '1 minute')
+                ON CONFLICT(subject) DO UPDATE SET attempts=zx_attempts.attempts+1
+                RETURNING attempts""",(digest(subject),)).fetchone()[0]
+        if count>maximum:
+            raise HTTPException(429,"请稍后再试",headers={"Retry-After":"60"})
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def client():
@@ -92,6 +102,8 @@ def create_app(url=None):
     async def no_cache(request, call_next):
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
     def session(authorization: str = Header(default="")):
@@ -111,7 +123,8 @@ def create_app(url=None):
         return {"status":"ok"}
 
     @app.post("/v1/accounts", status_code=201)
-    def register(data: Registration):
+    def register(data: Registration, request: Request):
+        limit("register:"+request.client.host, 20)
         hashed = hasher.hash(data.password.get_secret_value())
         with psycopg.connect(url) as db:
             check = Jsonb(data.key_check.model_dump()) if data.key_check else None
@@ -121,9 +134,11 @@ def create_app(url=None):
         return {"name":data.name}
 
     @app.post("/v1/sessions")
-    def login(data: Credentials):
+    def login(data: Credentials, request: Request):
+        limit("login:"+request.client.host, 60)
+        limit("account:"+data.name, 5)
         with psycopg.connect(url) as db:
-            row = db.execute("SELECT id,password_hash,key_check FROM zx_accounts WHERE name=%s",(data.name,)).fetchone()
+            row = db.execute("SELECT id,password_hash,key_check,generation FROM zx_accounts WHERE name=%s",(data.name,)).fetchone()
             try:
                 hasher.verify(row[1] if row else dummy, data.password.get_secret_value())
             except VerifyMismatchError:
@@ -131,9 +146,24 @@ def create_app(url=None):
             if not row:
                 raise HTTPException(401,"账号或密码错误")
             token = secrets.token_urlsafe(32)
+            db.execute("DELETE FROM zx_attempts WHERE subject=%s",(digest("account:"+data.name),))
             db.execute("DELETE FROM zx_sessions WHERE expires_at<=now()")
             db.execute("INSERT INTO zx_sessions VALUES (%s,%s,now()+interval '12 hours')",(digest(token),row[0]))
-        return {"token":token, "key_check":row[2], "owner":row[0].hex}
+        return {"token":token, "key_check":row[2], "owner":row[0].hex, "generation":row[3]}
+
+    @app.delete("/v1/sessions/others", status_code=204)
+    def revoke(auth=Depends(session)):
+        with psycopg.connect(url) as db:
+            db.execute("DELETE FROM zx_sessions WHERE account_id=%s AND digest<>%s",auth)
+        return Response(status_code=204)
+
+    @app.get("/v1/trash")
+    def trash(auth=Depends(session)):
+        with psycopg.connect(url) as db:
+            db.execute("UPDATE zx_plans SET discarded=NULL WHERE account_id=%s AND discarded IS NOT NULL AND updated_at<=now()-interval '30 days'",(auth[0],))
+            rows=db.execute("""SELECT plan_id,revision,discarded FROM zx_plans WHERE account_id=%s
+                AND payload IS NULL AND discarded IS NOT NULL ORDER BY revision DESC LIMIT 50""",(auth[0],)).fetchall()
+        return {"items":[{"id":i.hex,"revision":v,"payload":p} for i,v,p in rows]}
 
     @app.delete("/v1/sessions/current", status_code=204)
     def logout(auth=Depends(session)):
@@ -156,13 +186,14 @@ def create_app(url=None):
             # 每账号串行分配修订号，避免后提交的小号被增量查询漏掉。
             version = db.execute("""UPDATE zx_accounts SET revision=revision+1
                 WHERE id=%s RETURNING revision""",(owner,)).fetchone()[0]
-            old = db.execute("SELECT revision FROM zx_plans WHERE account_id=%s AND plan_id=%s",
+            old = db.execute("SELECT revision,payload IS NULL FROM zx_plans WHERE account_id=%s AND plan_id=%s",
                              (owner,plan_id)).fetchone()
-            if change.base != (old[0] if old else 0) or (not old and payload is None):
+            if change.base != (old[0] if old else 0) or (payload is None and (not old or old[1])):
                 raise HTTPException(409,"计划版本冲突，请拉取最新记录后再决定")
             db.execute("""INSERT INTO zx_plans(account_id,plan_id,revision,payload)
                 VALUES (%s,%s,%s,%s) ON CONFLICT(account_id,plan_id) DO UPDATE
-                SET revision=excluded.revision,payload=excluded.payload,updated_at=now()""",
+                SET revision=excluded.revision,payload=excluded.payload,updated_at=now(),
+                    discarded=CASE WHEN excluded.payload IS NULL THEN zx_plans.payload END""",
                 (owner,plan_id,version,Jsonb(payload) if payload else None))
         return {"id":plan_id.hex,"revision":version,"payload":payload}
 

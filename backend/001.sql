@@ -5,6 +5,12 @@ CREATE TABLE IF NOT EXISTS zx_accounts (
     revision bigint NOT NULL DEFAULT 0
 );
 ALTER TABLE zx_accounts ADD COLUMN IF NOT EXISTS key_check jsonb;
+ALTER TABLE zx_accounts ADD COLUMN IF NOT EXISTS generation uuid;
+CREATE TABLE IF NOT EXISTS zx_attempts (
+    subject bytea PRIMARY KEY,
+    attempts integer NOT NULL,
+    until_at timestamptz NOT NULL
+);
 CREATE TABLE IF NOT EXISTS zx_sessions (
     digest bytea PRIMARY KEY,
     account_id uuid NOT NULL REFERENCES zx_accounts ON DELETE CASCADE,
@@ -20,3 +26,4 @@ CREATE TABLE IF NOT EXISTS zx_plans (
     PRIMARY KEY (account_id, plan_id),
     UNIQUE (account_id, revision)
 );
+ALTER TABLE zx_plans ADD COLUMN IF NOT EXISTS discarded jsonb;
