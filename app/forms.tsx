@@ -2,6 +2,7 @@ import { resumeFields } from "./progress"
 import { useState, FormEvent, ReactNode } from "react"
 import { Check, Link2, Trash2, Pencil, Eye } from "lucide-react"
 import { clock, quadrants } from "./planner"
+import { breakdown, modes, overlaps, series } from "./agenda"
 import {
   validate,
   prepare,
@@ -134,6 +135,10 @@ const textLabel: Field = {
 }
 export function Editor({ original }: { original: Item }) {
   const { book, save, pop, hide, now } = useApp()
+  const [repeat, cycle] = useState("")
+  const [count, times] = useState("7")
+  const [gap, space] = useState("2")
+  const [spread, distribute] = useState(false)
   const [v, put] = useState(original),
     [err, fault] = useState(""),
     [steps, plan] = useState(""),
@@ -319,8 +324,37 @@ export function Editor({ original }: { original: Item }) {
     }
     if (k === "goal" && r.type === "已完成" && !r.doneOn) r.doneOn = now
     if (k === "goal" && r.type !== "已完成") delete r.doneOn
-    const next = insert(book, r, steps.split("\n"), when || now)
-    if (await save(next, editing ? "已保存修改" : "已添加" + labels[k]))
+    const next = insert(book, r, [], when || now)
+    let message = ""
+    try {
+      if (k === "goal" && steps.trim()) {
+        const parts = breakdown(book.rows,r,steps,when,spread)
+        next.rows.unshift(...parts)
+        message = "目标已保存，新增 " + parts.length + " 项行动"
+      }
+      if (k === "task") {
+        let items = [r]
+        if (!editing && repeat) {
+          const batch = series(book.rows,r,repeat,+count,+gap)
+          items = batch.items
+          if (!items.length) return fault("这些计划已存在，无需重复添加。")
+          next.rows = [...items,...book.rows]
+          message = "新增 " + items.length + " 项，跳过重复 " + batch.skipped + " 项"
+        }
+        const clashes = items.flatMap(t => {
+          const other = book.rows.find(x=>overlaps(t,x))
+          return other ? [t.day + " · " + other.title] : []
+        })
+        if (message || clashes.length) {
+          const preview = message ? [message,items[0].day + " 至 " + items[items.length-1].day] : []
+          if (clashes.length) preview.push(clashes.length + " 项时间冲突：",...clashes.slice(0,4))
+          if (!window.confirm([...preview,"确认保存？"].join("\n"))) return
+        }
+      }
+    } catch (e) {
+      return fault(e instanceof Error ? e.message : "请检查排期。")
+    }
+    if (await save(next, message || (editing ? "已保存修改" : "已添加" + labels[k])))
       pop(!editing && (r.next || k === "review") ? { type: "detail", id: r.id } : null)
   }
   return (
@@ -444,6 +478,21 @@ export function Editor({ original }: { original: Item }) {
             <>
               {inp("begin","开始时间","time")}
               {inp("finish","结束时间","time")}
+              {!editing && <>
+                <label>重复
+                  <select value={repeat} onChange={e=>cycle(e.target.value)}>
+                    <option value="">不重复</option>
+                    {modes.map(m=><option key={m}>{m}</option>)}
+                  </select>
+                </label>
+                {repeat && <label>总次数（含首次）
+                  <input type="number" min="2" max="100" required value={count} onChange={e=>times(e.target.value)} />
+                </label>}
+                {repeat==="自定义" && <label>每隔多少天执行一次
+                  <input type="number" min="1" max="365" required value={gap} onChange={e=>space(e.target.value)} />
+                </label>}
+                {repeat && <small className="full">生成独立行动，截止日期同步顺延。{repeat==="工作日" ? "按周一至周五安排。" : repeat==="每月" ? "当月无对应日期时排在月末。" : ""}</small>}
+              </>}
               {inp("due","截止日期","date")}
               {inp("deadline","截止时刻","time")}
               {sel("quadrant","四象限",[["","未分类"],...quadrants])}
@@ -476,8 +525,14 @@ export function Editor({ original }: { original: Item }) {
                 />
               </label>
               {steps.trim() && (
+                <label className="full rowcheck">
+                  <input type="checkbox" checked={spread} onChange={e=>distribute(e.target.checked)} />
+                  每天安排一步
+                </label>
+              )}
+              {steps.trim() && (
                 <label>
-                  计划日期
+                  {spread ? "首项日期" : "计划日期"}
                   <input
                     type="date"
                     value={when}

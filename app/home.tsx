@@ -1,9 +1,9 @@
 import { Weekly } from "./progress-ui"
 import { DEFAULT_MOTTO } from "./config"
-import { useState, useMemo } from "react"
+import { useState } from "react"
+import { Agenda } from "./agenda-ui"
 import { orderTasks } from "./planner"
 import {
-  ChevronLeft,
   ChevronRight,
   Eye,
   EyeOff,
@@ -23,8 +23,6 @@ import {
   pretty,
   dateOf,
   monday,
-  month,
-  shift,
   Item,
   Kind,
   body,
@@ -34,75 +32,6 @@ import {
 } from "./model"
 import { Section, Feed, useApp, Task, Empty, Pick, Page, matches } from "./ui"
 import { Emblem } from "./assets"
-function Calendar() {
-  const { book, now, pop } = useApp(),
-    [date, set] = useState(now)
-  const first = date.slice(0, 7) + "-01",
-    begin = monday(first),
-    next = month(first, 1)
-  const days = Array.from(
-    { length: Math.ceil((+dateOf(next) - +dateOf(begin)) / 604800000) * 7 },
-    (_, i) => shift(begin, i),
-  )
-  const marked = useMemo(() => {
-    const set = new Set<string>()
-    book.rows.forEach((r) =>
-      [r.monthOnly ? "" : r.day, r.due, r.nextDate, r.doneOn]
-        .filter(Boolean)
-        .forEach((d) => set.add(d)),
-    )
-    return set
-  }, [book])
-  const list = days.filter((d) => d >= first && d < next && marked.has(d))
-  return (
-    <section className="panel cal">
-      <div className="section-h">
-        <h2>记录日历</h2>
-        <div className="cal-nav">
-          <button aria-label="上个月" className="ghost" onClick={() => set(month(first, -1))}>
-            <ChevronLeft size={17} />
-          </button>
-          <button onClick={() => set(now)} title="回到本月">
-            {first.slice(0, 4)}年{+first.slice(5, 7)}月
-          </button>
-          <button aria-label="下个月" className="ghost" onClick={() => set(next)}>
-            <ChevronRight size={17} />
-          </button>
-        </div>
-      </div>
-      <div className="cal-grid">
-        {Array.from("一二三四五六日").map((d) => (
-          <span key={d}>{d}</span>
-        ))}
-        {days.map((d) => (
-          <button
-            className={
-              (d === now ? "now " : "") +
-              (d >= first && d < next ? "" : "out ") +
-              (marked.has(d) ? "marked" : "")
-            }
-            aria-label={pretty(d) + (marked.has(d) ? "，有记录或计划" : "")}
-            key={d}
-            onClick={() => pop({ type: "day", day: d })}
-          >
-            <span>{+d.slice(-2)}</span>
-          </button>
-        ))}
-      </div>
-      <div className="cal-key">
-        <span>
-          <i />
-          有记录或计划
-        </span>
-        {now.slice(0, 7) !== first.slice(0, 7) ? (
-          <button onClick={() => set(now)}>回到本月</button>
-        ) : (
-          <span>本月 {list.length} 天</span>
-        )}
-      </div>
-    </section>
-  )
-}
 function Stat({
   kind,
   label,
@@ -187,6 +116,7 @@ export function Home() {
           <span>星期{"日一二三四五六"[dateOf(now).getUTCDay()]}</span>
         </div>
       </div>
+      <Agenda />
       <div className="stats">
         <Stat
           kind="body"
@@ -250,7 +180,16 @@ export function Home() {
             </button>
           )}
         </section>
-        <Calendar />
+        <Section title="目标拆解" action={<button className="more" onClick={()=>add("goal")}>新建目标</button>}>
+          {goals.filter(g=>g.type==="进行中").slice(0,5).map(g=>{
+            const parts = tasks.filter(t=>t.goal===g.id)
+            return <div className="agenda-goal" key={g.id}>
+              <span>{g.title}<small> · {parts.filter(t=>t.doneOn).length}/{parts.length}</small></span>
+              <button className="more" onClick={()=>add("task",{goal:g.id})}>加行动</button>
+            </div>
+          })}
+          <button className="more" onClick={()=>go("goal")}>查看全部目标 →</button>
+        </Section>
         <Section
           title="最近记录"
           action={

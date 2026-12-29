@@ -431,3 +431,35 @@ header {
   color: #a3e7d5;
   background: #183831;
 }
+
+.agenda-head, .agenda-nav, .agenda-meter, .agenda-goal {
+  display:flex; align-items:center; gap:12px; justify-content:space-between;
+}
+.agenda-switch { display:flex; background:var(--plate); padding:3px; border-radius:10px }
+.agenda-switch button, .agenda-nav button { min-width:40px; min-height:36px; border-radius:8px }
+.agenda-nav { justify-content:flex-start; margin:10px 0; gap:6px; flex-wrap:wrap }
+.agenda-nav .more { margin-left:auto }
+.agenda-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); text-align:center; gap:4px }
+.agenda-grid button { display:grid; justify-items:center; padding:6px 0; border-radius:9px; gap:2px; font-variant-numeric:tabular-nums }
+.agenda-grid button:hover, .agenda-nav button:hover { background:var(--wash) }
+.agenda-grid button small { min-height:15px; color:var(--green); font-size:11px }
+.agenda-grid .outside { color:var(--muted) }
+.agenda-grid [aria-current] { box-shadow:inset 0 0 0 1px var(--green) }
+.agenda [aria-pressed=true], .agenda [aria-pressed=true] small { background:var(--soft); color:var(--green2); font-weight:700 }
+.agenda-meter { margin:16px 0 8px; font-size:13px; color:var(--ink2) }
+.agenda-meter progress { flex:1; min-width:0; width:0; height:7px; accent-color:var(--green) }
+.agenda-meter b { color:var(--green) }
+.agenda-row { display:grid; grid-template-columns:54px minmax(0,1fr); align-items:center; border-top:1px solid var(--line) }
+.agenda-row > div:first-child { font-size:14px; font-variant-numeric:tabular-nums; color:var(--green2) }
+.agenda-row small { display:block }
+.agenda-row .task { border:0; min-width:0 }
+.agenda-actions { margin-top:16px; flex-wrap:wrap }
+.agenda-goal { margin-bottom:15px }
+.agenda-goal span { overflow-wrap:anywhere }
+.agenda-goal button { flex-shrink:0 }
+@media(max-width:520px) {
+  .agenda-nav { gap:2px; font-size:13px }
+  .agenda-nav button { min-width:32px }
+  .agenda-actions { gap:6px }
+  .agenda-actions button { font-size:13px; padding:8px }
+}
