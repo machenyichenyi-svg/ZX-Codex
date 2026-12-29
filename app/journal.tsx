@@ -91,7 +91,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
         if(result.book!==session.book) update(await persist(session,result.book))
         decision.current=undefined
         setConflict(result.conflict)
-        setStatus(result.conflict?"有修改冲突":"目标与行动已同步")
+        setStatus(result.conflict?"有修改冲突":result.book.sync?.full?"完整档案已同步":"目标与行动已同步")
       } catch(e) {
         setStatus(safeMessage(e,e instanceof Error && e.name==="Error" ? e.message : "同步未完成，保留本机副本，稍后重试"))
       } finally {
@@ -193,6 +193,10 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
     fault("")
     try {
       const latest = await persist(session, b, pass)
+      if (session.book.sync?.full!==b.sync?.full) {
+        setConflict(undefined)
+        decision.current=undefined
+      }
       if(session.link) setStatus("本机已保存，等待同步")
       update(latest)
       notify(demo ? "已更新示例，退出后清空" : msg)
@@ -367,12 +371,15 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
                 {session.link && !conflict && <button className="more" disabled={busy} onClick={()=>refreshSync(n=>n+1)}>立即同步</button>}
               </div>
               {conflict && <div className="stack">
-                <strong>同一计划有两份修改，选择要保留的版本</strong>
+                <strong>同一记录有两份修改，选择要保留的版本</strong>
                 {(["local","remote"] as const).map(keep=>{
                   const row=conflict[keep]
                   const label=keep==="local"?"本机":"服务器"
                   return <div key={keep}>
-                    <p>{label}：{row ? [row.title,row.day,row.begin,row.finish,row.due,row.doneOn?"已完成":"未完成",row.text].filter(Boolean).join(" · ") : "已删除"}</p>
+                    <p>{label}：{row ? [row.title,row.day].filter(Boolean).join(" · ") : "已删除"}</p>
+                    {row && <details><summary>查看字段详情</summary>
+                      {Object.entries(row).filter(([k,v])=>k!=="id" && v).map(([k,v])=><p key={k}>{k}：{v}</p>)}
+                    </details>}
                     <button className="soft" disabled={busy} onClick={()=>{
                       if(!confirm("保留"+label+"版本并同步到其他设备？")) return
                       decision.current={conflict,keep}

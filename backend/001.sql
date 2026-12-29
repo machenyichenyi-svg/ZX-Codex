@@ -27,3 +27,5 @@ CREATE TABLE IF NOT EXISTS zx_plans (
     UNIQUE (account_id, revision)
 );
 ALTER TABLE zx_plans ADD COLUMN IF NOT EXISTS discarded jsonb;
+-- v1.8 备份恢复时缺失该列，以 NULL 表示旧计划通道。
+ALTER TABLE zx_plans ADD COLUMN IF NOT EXISTS extended boolean DEFAULT false;

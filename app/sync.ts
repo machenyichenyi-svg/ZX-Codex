@@ -3,9 +3,10 @@ import { migrate } from "./schema.ts"
 import { browserSlot, openArchive, readArchiveFile, type Session } from "./storage.ts"
 import { derive, seal, unlock, type Key, type Parcel } from "./vault.ts"
 
-export type Index = { owner:string; generation?:string; cursor:number; rows: Record<string,{revision:number; hash:string; id:string}> }
-export type Link = {token:string; owner:string; key:Key}
-type RecordChange = {id:string; revision:number; payload:Parcel|null}
+type Cursor = { cursor:number; rows: Record<string,{revision:number; hash:string; id:string}> }
+export type Index = Cursor & { owner:string; generation?:string; full?:boolean; extra?:Cursor }
+export type Link = {token:string; owner:string; key:Key; extended:boolean}
+type RecordChange = {id:string; revision:number; payload:Parcel|null; extended?:boolean}
 export type Conflict = {id:string; revision:number; local?:Item; remote?:Item}
 export type Choice = {conflict:Conflict; keep:"local"|"remote"}
 const marker = "zhixing:plan-sync:1"
@@ -29,7 +30,7 @@ export async function signUp(name:string,password:string,secret:string) {
 }
 export const logout = (link:Link)=>api("sessions/current",link.token,undefined,"DELETE").catch(()=>{})
 
-export async function connect(name:string,password:string,secret:string,offline:boolean,source?:{file:File; password:string}):Promise<Session> {
+export async function connect(name:string,password:string,secret:string,offline:boolean,source?:{file:File; password:string; full?:boolean}):Promise<Session> {
   name=nameOf(name)
   const store=browserSlot("sync:"+name,"同步账号 · "+name)
   const raw=await store.read()
@@ -38,12 +39,12 @@ export async function connect(name:string,password:string,secret:string,offline:
     if(!cache) throw Error("此浏览器尚无离线副本，请先联网登录。")
     return {store,raw,...cache}
   }
-  const {token,owner,key_check,generation}=await api("sessions","",{name,password})
+  const {token,owner,key_check,generation,extended}=await api("sessions","",{name,password})
   try {
     if(!key_check) throw Error("旧版后端测试账号没有同步口令，请另注册测试账号。")
     const opened=await unlock(JSON.stringify(key_check),secret).catch(()=>{throw Error("同步口令不正确。")})
     if(opened.data!==marker) throw Error("同步口令验证失败。")
-    const link={token,owner,key:opened.key}
+    const link={token,owner,key:opened.key,extended:extended===true}
     if(cache) {
       if(source) throw Error("已有离线副本，不可重复迁入。")
       if(cache.book.sync?.owner!==owner) throw Error("账号绑定不匹配，已停止同步。")
@@ -54,10 +55,12 @@ export async function connect(name:string,password:string,secret:string,offline:
     const book=migrate({schema:1,profile:{},rows:[]})
     if(source) {
       const old=await openArchive(await readArchiveFile(source.file),source.password,true)
-      book.rows=old.book.rows.filter(planned)
-      if(!confirm("将复制并加密上传 "+book.rows.length+" 条目标和行动，原备份保持不变。继续？")) throw Error("已取消迁入。")
+      book.rows=source.full ? old.book.rows : old.book.rows.filter(planned)
+      if(source.full) book.profile=old.book.profile
+      const scope=source.full ? "条记录及个人资料（含健康、财务和提醒设置）" : "条目标和行动"
+      if(!confirm("将复制并加密上传 "+book.rows.length+" "+scope+"，原备份保持不变。继续？")) throw Error("已取消迁入。")
     }
-    book.sync={owner,generation:generation??undefined,cursor:0,rows:{}}
+    book.sync={owner,generation:generation??undefined,cursor:0,rows:{},full:!!source?.full}
     const next=await seal(JSON.stringify(book),opened.key)
     await store.write(next,"")
     return {store,raw:next,book,key:opened.key,link}
@@ -77,45 +80,76 @@ const fingerprint = (r?:Item)=>r ? hash(JSON.stringify(r,Object.keys(r).sort()))
 
 export const revokeOthers = (link:Link)=>api("sessions/others",link.token,undefined,"DELETE")
 
-async function decodePlan(link:Link,id:string,payload:Parcel) {
+// 扩展通道为资料字段和业务记录分配不同命名空间，保留原始关联编号。
+function extendedRows(book:Book):Item[] {
+  const records=book.rows.filter(r=>!planned(r)).map(r=>({...r,id:"row:"+r.id}))
+  const fields=Object.entries(book.profile).map(([name,text]):Item=>({
+    kind:"note",id:"field:"+name,title:"个人资料 · "+name,day:"",text,
+  }))
+  return [...records,...fields]
+}
+
+async function decodePlan(link:Link,id:string,payload:Parcel,extended=false) {
   const {data}=await unlock(JSON.stringify(payload),link.key)
   const decoded=JSON.parse(data)
   const row=parseBook(JSON.stringify({schema:1,profile:{},rows:[decoded.row]})).rows[0]
-  if(decoded.owner!==link.owner || !planned(row) || await wireId(row.id)!==id) throw Error("计划身份校验失败。")
+  if(decoded.owner!==link.owner || planned(row)===extended || await wireId(extended?"extra:"+row.id:row.id)!==id)
+    throw Error("记录身份校验失败。")
+  if(extended && !row.id.startsWith("row:")) {
+    if(row.kind!=="note" || !row.id.startsWith("field:")) throw Error("资料格式错误。")
+    parseBook(JSON.stringify({schema:1,profile:{[row.id.slice(6)]:row.text},rows:[]}))
+  }
   return row
 }
 
-export async function trash(link:Link) {
-  const {items}:{items:RecordChange[]}=await api("trash",link.token)
+export async function trash(link:Link,full=false) {
+  const {items}:{items:RecordChange[]}=await api(full?"trash?extended=true":"trash",link.token)
   return Promise.all(items.map(async change=>({
-    ...change,row:await decodePlan(link,change.id,change.payload!)
+    ...change,row:await decodePlan(link,change.id,change.payload!,change.extended)
   })))
 }
 export async function restorePlan(link:Link,entry:RecordChange) {
   if(!entry.payload) throw Error("没有可恢复的内容。")
-  await decodePlan(link,entry.id,entry.payload)
-  await api("plans/"+entry.id,link.token,{base:entry.revision,payload:entry.payload},"PUT")
+  await decodePlan(link,entry.id,entry.payload,entry.extended)
+  await api("plans/"+entry.id+(entry.extended?"?extended=true":""),link.token,{base:entry.revision,payload:entry.payload},"PUT")
 }
 
 export async function exchange(book:Book,link:Link,choice?:Choice,stopped=()=>false):Promise<{book:Book;conflict?:Conflict}> {
   if(!book.sync || book.sync.owner!==link.owner) throw Error("同步账号不匹配。")
-  const state=structuredClone(book.sync)
+  const basic=await syncChannel(book,link,false,stopped,choice)
+  if(basic.conflict || !book.sync.full) return basic
+  if(!link.extended) throw Error("服务器尚未支持完整档案同步。")
+  return syncChannel(basic.book,link,true,stopped,choice)
+}
+
+async function syncChannel(book:Book,link:Link,extended:boolean,stopped:()=>boolean,choice?:Choice) {
+  const sync=structuredClone(book.sync!)
+  const state:Cursor=extended ? (sync.extra??={cursor:0,rows:{}}) : sync
   const local=new Map<string,Item>()
-  for(const r of book.rows.filter(planned)) local.set(await wireId(r.id),r)
+  for(const r of extended ? extendedRows(book) : book.rows.filter(planned))
+    local.set(await wireId(extended?"extra:"+r.id:r.id),r)
   function merged() {
-    const next=new Map([...local.values()].map(row=>[row.id,row]))
+    const profile=extended ? {} as Book["profile"] : book.profile
+    const next=new Map<string,Item>()
+    for(const row of local.values()) {
+      if(extended && row.id.startsWith("field:")) profile[row.id.slice(6)]=row.text
+      else {
+        const id=extended ? row.id.slice(4) : row.id
+        next.set(id,{...row,id})
+      }
+    }
     const rows=book.rows.flatMap(row=>{
-      if(!planned(row)) return [row]
+      if(planned(row)===extended) return [row]
       const updated=next.get(row.id)
       next.delete(row.id)
       return updated ? [updated] : []
     })
-    return {...book,rows:[...next.values(),...rows],sync:state}
+    return {...book,profile,rows:[...next.values(),...rows],sync}
   }
   let changed=false
   for(;;) {
     if(stopped()) throw Error("同步已暂停。")
-    const {items}:{items:RecordChange[]}=await api("plans?after="+state.cursor,link.token)
+    const {items}:{items:RecordChange[]}=await api("plans?after="+state.cursor+(extended?"&extended=true":""),link.token)
     for(const {id,revision,payload} of items) {
       if(!/^[a-f0-9]{32}$/.test(id) || !Number.isSafeInteger(revision) || revision<=state.cursor) throw Error("同步序号异常。")
       state.cursor=revision
@@ -124,7 +158,7 @@ export async function exchange(book:Book,link:Link,choice?:Choice,stopped=()=>fa
       if(base && base.revision>=revision) continue
       const here=local.get(id)
       let remote:Item|undefined
-      if(payload) remote=await decodePlan(link,id,payload)
+      if(payload) remote=await decodePlan(link,id,payload,extended)
       const current=await fingerprint(here), incoming=await fingerprint(remote)
       const dirty=current!==(base?.hash??"")
       if(dirty && incoming!==current) {
@@ -152,7 +186,7 @@ export async function exchange(book:Book,link:Link,choice?:Choice,stopped=()=>fa
     if(sum===(base?.hash??"")) continue
     const payload=row ? JSON.parse(await seal(JSON.stringify({owner:link.owner,row}),link.key)) : null
     if(stopped()) throw Error("同步已暂停。")
-    const result=await api("plans/"+id,link.token,{base:base?.revision??0,payload},"PUT")
+    const result=await api("plans/"+id+(extended?"?extended=true":""),link.token,{base:base?.revision??0,payload},"PUT")
     state.rows[id]={revision:result.revision,hash:sum,id:row?.id??base.id}
     changed=true
   }

@@ -6,6 +6,10 @@ import { browserStore, safeMessage, type Session } from "./storage"
 import { login, register } from "./accounts"
 import Journal from "./journal"
 import { connect, logout, signUp } from "./sync"
+import { derive, seal, unlock } from "./vault"
+
+// 仅保留当前页面的一份加密口令；刷新、关闭或主动忘记后重新输入。
+let quick: {name:string; raw:string} | undefined
 
 const server = !!document.querySelector('meta[name="zx-sync"]')
 
@@ -56,7 +60,10 @@ function Gate({start}:{start:(s:Session)=>void}) {
   const [mode,modeTo]=useState(server?"sync":"local")
   const [secret,secretTo]=useState("")
   const [copy,copyTo]=useState(false)
+  const [full,setFull]=useState(false)
+  const [trust,setTrust]=useState(!!quick)
   const [name,setName]=useState(lastAccount)
+  const shortcut=mode==="sync" && !creating && trust && quick?.name===name.trim()
   const [remember,setRemember]=useState(!!name)
   const [password,setPassword]=useState("")
   const [repeat,setRepeat]=useState("")
@@ -81,6 +88,7 @@ function Gate({start}:{start:(s:Session)=>void}) {
     setFile(undefined)
     secretTo("")
     copyTo(false)
+    setFull(false)
   }
   async function submit(e:FormEvent){
     e.preventDefault()
@@ -97,8 +105,13 @@ function Gate({start}:{start:(s:Session)=>void}) {
         switchMode(false)
         setNotice("注册成功，请输入新密码登录。")
       }else{
-        const session=mode==="local" ? await login(name,password)
-          : await connect(name,password,secret,mode==="offline",copy && file ? {file,password:old}:undefined)
+        const phrase=shortcut && quick ? (await unlock(quick.raw,password).catch(()=>{
+          throw Error("登录密码错误，或请取消快捷登录并重新输入口令。")
+        })).data : secret
+        const session:Session=mode==="local" ? await login(name,password)
+          : await connect(name,password,phrase,mode==="offline",copy && file ? {file,password:old,full}:undefined)
+        if(session.link && trust && !shortcut)
+          quick={name:name.trim(),raw:await seal(phrase,await derive(password))}
         try {
           if(remember)localStorage.setItem(remembered,name.trim())
           else localStorage.removeItem(remembered)
@@ -116,7 +129,7 @@ function Gate({start}:{start:(s:Session)=>void}) {
         <form onSubmit={submit} key={String(creating)}>
           <fieldset disabled={busy}>
             {server && <select aria-label="账号模式" value={mode} onChange={e=>{modeTo(e.target.value);switchMode(false)}}>
-              <option value="sync">计划同步 · 本机测试</option>
+              <option value="sync">档案同步 · 本机测试</option>
               <option value="offline">离线解锁同步副本</option>
               <option value="local">仅本机账号</option>
             </select>}
@@ -131,11 +144,18 @@ function Gate({start}:{start:(s:Session)=>void}) {
             </div>
             {mode!=="offline" && <Secret label={creating?"设置密码（至少 10 位）":"密码"} value={password} on={setPassword} creating={creating}/>}
             {mode!=="local" && <>
-              <Secret label="同步口令" value={secret} on={secretTo} creating={creating}/>
+              {!shortcut && <Secret label="同步口令" value={secret} on={secretTo} creating={creating}/>}
               {creating && <small>另设至少 10 位同步口令，两端一致，不可找回。</small>}
               {!creating && mode==="sync" && <>
-                <label className="rowcheck"><input type="checkbox" checked={copy} onChange={e=>copyTo(e.target.checked)}/>首次登录迁入加密备份中的目标和行动</label>
+                <label className="rowcheck"><input type="checkbox" checked={trust} onChange={e=>{
+                  setTrust(e.target.checked)
+                  if(!e.target.checked) quick=undefined
+                }}/>本页快捷登录 · 锁定后只需登录密码</label>
+                <label className="rowcheck"><input type="checkbox" checked={copy} onChange={e=>{copyTo(e.target.checked);setFull(false)}}/>首次登录迁入加密备份</label>
                 {copy && <><input type="file" required accept=".json" onChange={e=>setFile(e.target.files?.[0])}/>
+                  <select aria-label="迁入范围" value={full?"full":"plans"} onChange={e=>setFull(e.target.value==="full")}>
+                    <option value="plans">仅目标和行动</option><option value="full">全部记录和个人资料，并开启完整同步</option>
+                  </select>
                   <Secret label="原备份密码" value={old} on={setOld}/></>}
               </>}
             </>}
@@ -159,7 +179,7 @@ function Gate({start}:{start:(s:Session)=>void}) {
             <button className="auth-submit" type="submit">{busy?"处理中…":creating?"注册账号":"登录"}<ArrowRight size={18}/></button>
           </fieldset>
         </form>
-        <small className="auth-local"><ShieldCheck size={15}/>{mode==="sync"?"仅同步目标和行动 · 请使用虚构数据":mode==="offline"?"本机副本 · 联网登录后同步":"本机加密保存 · 不跨设备同步"}</small>
+        <small className="auth-local"><ShieldCheck size={15}/>{mode==="sync"?"同步范围可在设置中调整 · 仅用虚构数据":mode==="offline"?"本机副本 · 联网登录后同步":"本机加密保存 · 不跨设备同步"}</small>
       </div>
     </div>
   </main>

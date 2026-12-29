@@ -154,7 +154,7 @@ export function Settings({store,link}: {store: Store | null;link?:Link}) {
                 {storage === "file"
                   ? "保存时需允许编辑「" + fileLabel + "」。请另外保留备份。"
                   : book.sync
-                    ? "仅目标和行动参与同步。其他资料只保存在本机，请另存加密备份。退出其他设备不会清除其离线副本。"
+                    ? book.sync.full ? "完整同步已开启。关闭后仅同步目标和行动，不删除已有副本。" : "当前仅同步目标和行动。完整同步需在各设备分别开启。"
                   : secret && isPhoneApp
                     ? "仅保存在当前应用中。清理应用或卸载前请另存一份加密备份。"
                     : secret
@@ -166,12 +166,18 @@ export function Settings({store,link}: {store: Store | null;link?:Link}) {
 
           {link && <>
             <button disabled={disabled} onClick={()=>security(async()=>{
+              if(!book.sync) return
+              const full=!book.sync.full
+              if(!confirm(full ? "将合并并加密同步本机的健康、财务、随笔、联系人、技能、简历、复盘、个人资料及提醒时间，仅使用虚构数据。确认开启？" : "仅保留目标和行动同步？已有数据不会清除。")) return
+              if(await save({...book,sync:{...book.sync,full}},"同步范围已更新")) pop(null)
+            })}><ShieldCheck/>{book.sync?.full?"关闭完整同步":"开启完整同步"}<ChevronRight/></button>
+            <button disabled={disabled} onClick={()=>security(async()=>{
               if(!confirm("退出其他设备的同步登录？不会删除其本地副本。")) return
               await revokeOthers(link)
               note("已撤销其他设备的同步登录。")
             })}><LogOut/>退出其他设备<ChevronRight/></button>
             <button disabled={disabled} onClick={()=>security(async()=>{
-              showDeleted(deleted ? undefined : await trash(link))
+              showDeleted(deleted ? undefined : await trash(link,book.sync?.full))
             })}><ShieldCheck/>同步回收站<ChevronRight/></button>
             {deleted && <div className="stack">
               <small>{deleted.length ? "近 30 天，最多显示最近 50 条。仅恢复所选记录。" : "暂无可恢复的同步记录。"}</small>
@@ -308,7 +314,7 @@ export function Settings({store,link}: {store: Store | null;link?:Link}) {
                   将用「{incoming.profile.name || "未命名档案"}」的 {incoming.rows.length}{" "}
                   条记录替换当前的 {book.rows.length}{" "}
                   条记录及个人资料，保留当前登录密码。请先另存备份。
-                  {book.sync && "联网后目标与行动的替换、删除也会同步至其他设备。"}
+                  {book.sync && "同步范围内的替换、删除也会同步至其他设备。"}
                 </div>
                 <label className="rowcheck">
                   <input

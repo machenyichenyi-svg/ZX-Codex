@@ -72,7 +72,7 @@ def digest(token):
 
 def create_app(url=None):
     url = url or os.environ["ZX_DATABASE_URL"]
-    app = FastAPI(title="知行 · 本地同步实验", version="1.8.0")
+    app = FastAPI(title="知行 · 本地同步实验", version="1.9.0")
 
     def limit(subject, maximum):
         # 独立提交：失败登录回滚时不能把计数一起回滚。
@@ -149,7 +149,7 @@ def create_app(url=None):
             db.execute("DELETE FROM zx_attempts WHERE subject=%s",(digest("account:"+data.name),))
             db.execute("DELETE FROM zx_sessions WHERE expires_at<=now()")
             db.execute("INSERT INTO zx_sessions VALUES (%s,%s,now()+interval '12 hours')",(digest(token),row[0]))
-        return {"token":token, "key_check":row[2], "owner":row[0].hex, "generation":row[3]}
+        return {"token":token, "key_check":row[2], "owner":row[0].hex, "generation":row[3], "extended":True}
 
     @app.delete("/v1/sessions/others", status_code=204)
     def revoke(auth=Depends(session)):
@@ -158,12 +158,13 @@ def create_app(url=None):
         return Response(status_code=204)
 
     @app.get("/v1/trash")
-    def trash(auth=Depends(session)):
+    def trash(extended: bool = False, auth=Depends(session)):
         with psycopg.connect(url) as db:
             db.execute("UPDATE zx_plans SET discarded=NULL WHERE account_id=%s AND discarded IS NOT NULL AND updated_at<=now()-interval '30 days'",(auth[0],))
-            rows=db.execute("""SELECT plan_id,revision,discarded FROM zx_plans WHERE account_id=%s
-                AND payload IS NULL AND discarded IS NOT NULL ORDER BY revision DESC LIMIT 50""",(auth[0],)).fetchall()
-        return {"items":[{"id":i.hex,"revision":v,"payload":p} for i,v,p in rows]}
+            rows=db.execute("""SELECT plan_id,revision,discarded,coalesce(extended,false) FROM zx_plans WHERE account_id=%s
+                AND (%s OR NOT coalesce(extended,false))
+                AND payload IS NULL AND discarded IS NOT NULL ORDER BY revision DESC LIMIT 50""",(auth[0],extended)).fetchall()
+        return {"items":[{"id":i.hex,"revision":v,"payload":p,"extended":e} for i,v,p,e in rows]}
 
     @app.delete("/v1/sessions/current", status_code=204)
     def logout(auth=Depends(session)):
@@ -172,29 +173,30 @@ def create_app(url=None):
         return Response(status_code=204)
 
     @app.get("/v1/plans")
-    def changes(after: int = Query(0, ge=0, le=2**53-1), auth=Depends(session)):
+    def changes(after: int = Query(0, ge=0, le=2**53-1), extended: bool = False, auth=Depends(session)):
         with psycopg.connect(url) as db:
             rows = db.execute("""SELECT plan_id,revision,payload FROM zx_plans
-                WHERE account_id=%s AND revision>%s ORDER BY revision LIMIT 50""",(auth[0],after)).fetchall()
+                WHERE account_id=%s AND revision>%s AND coalesce(extended,false)=%s
+                ORDER BY revision LIMIT 50""",(auth[0],after,extended)).fetchall()
         return {"items":[{"id":i.hex,"revision":v,"payload":p} for i,v,p in rows]}
 
     @app.put("/v1/plans/{plan_id}")
-    def put(plan_id: UUID, change: Change, auth=Depends(session)):
+    def put(plan_id: UUID, change: Change, extended: bool = False, auth=Depends(session)):
         owner = auth[0]
         payload = change.payload.model_dump() if change.payload else None
         with psycopg.connect(url) as db:
             # 每账号串行分配修订号，避免后提交的小号被增量查询漏掉。
             version = db.execute("""UPDATE zx_accounts SET revision=revision+1
                 WHERE id=%s RETURNING revision""",(owner,)).fetchone()[0]
-            old = db.execute("SELECT revision,payload IS NULL FROM zx_plans WHERE account_id=%s AND plan_id=%s",
+            old = db.execute("SELECT revision,payload IS NULL,coalesce(extended,false) FROM zx_plans WHERE account_id=%s AND plan_id=%s",
                              (owner,plan_id)).fetchone()
-            if change.base != (old[0] if old else 0) or (payload is None and (not old or old[1])):
+            if (old and old[2]!=extended) or change.base != (old[0] if old else 0) or (payload is None and (not old or old[1])):
                 raise HTTPException(409,"计划版本冲突，请拉取最新记录后再决定")
-            db.execute("""INSERT INTO zx_plans(account_id,plan_id,revision,payload)
-                VALUES (%s,%s,%s,%s) ON CONFLICT(account_id,plan_id) DO UPDATE
+            db.execute("""INSERT INTO zx_plans(account_id,plan_id,revision,payload,extended)
+                VALUES (%s,%s,%s,%s,%s) ON CONFLICT(account_id,plan_id) DO UPDATE
                 SET revision=excluded.revision,payload=excluded.payload,updated_at=now(),
                     discarded=CASE WHEN excluded.payload IS NULL THEN zx_plans.payload END""",
-                (owner,plan_id,version,Jsonb(payload) if payload else None))
+                (owner,plan_id,version,Jsonb(payload) if payload else None,extended))
         return {"id":plan_id.hex,"revision":version,"payload":payload}
 
     return app
