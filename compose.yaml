@@ -26,6 +26,7 @@ services:
     environment:
       <<: *database
       ZX_ENV: ${ZX_ENV:-development}
+      ZX_POOL_SIZE: ${ZX_POOL_SIZE:-4}
       ZX_SMTP_HOST: ${ZX_SMTP_HOST:-}
       ZX_SMTP_USER: ${ZX_SMTP_USER:-}
       ZX_SMTP_PASSWORD_FILE: /run/secrets/smtp_password

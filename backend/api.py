@@ -4,6 +4,7 @@ import hashlib
 import os
 import secrets
 import re
+import time
 from mailer import configured_sender
 import unicodedata
 from pathlib import Path
@@ -11,6 +12,8 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 import psycopg
+from contextlib import asynccontextmanager
+from psycopg_pool import ConnectionPool, PoolTimeout, TooManyRequests
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, Request
@@ -24,8 +27,26 @@ dummy = hasher.hash(secrets.token_urlsafe())
 
 
 def migrate(url):
-    with psycopg.connect(url) as db:
-        db.execute(Path(__file__).with_name("001.sql").read_text(encoding="utf8"))
+    sql = Path(__file__).with_name("001.sql").read_text(encoding="utf8")
+    version = hashlib.sha256(sql.encode()).hexdigest()
+    for attempt in range(3):
+        try:
+            with psycopg.connect(url) as db:
+                # 同一库、同一 schema 只允许一个启动进程执行 DDL。
+                db.execute("SELECT pg_advisory_xact_lock(8761,hashtext(current_schema()))")
+                db.execute("SET LOCAL lock_timeout='2s'")
+                db.execute("""CREATE TABLE IF NOT EXISTS zx_migration (
+                    singleton boolean PRIMARY KEY CHECK(singleton), checksum text NOT NULL)""")
+                if db.execute("SELECT checksum FROM zx_migration WHERE singleton").fetchone()==(version,):
+                    return
+                db.execute(sql)
+                db.execute("""INSERT INTO zx_migration VALUES(true,%s)
+                    ON CONFLICT(singleton) DO UPDATE SET checksum=excluded.checksum""",(version,))
+            return
+        except (psycopg.errors.DeadlockDetected,psycopg.errors.LockNotAvailable):
+            if attempt==2:
+                raise
+            time.sleep(0.25*(attempt+1))
 
 
 class Credentials(BaseModel):
@@ -90,8 +111,31 @@ def create_app(url=None, sender=None):
         raise ValueError("ZX_ENV 配置错误")
     if production=="production" and not sender:
         raise ValueError("生产环境需要邮件服务")
-    app = FastAPI(title="知行", version="2.1.2",
+    capacity=int(os.getenv("ZX_POOL_SIZE","4"))
+    if not 1 <= capacity <= 16:
+        raise ValueError("ZX_POOL_SIZE 须为 1 至 16")
+
+    @asynccontextmanager
+    async def lifespan(app):
+        # 每个应用进程持有一个池。事务结束后才能归还，不能把连接保存在用户会话中。
+        with ConnectionPool(url,min_size=1,max_size=capacity,timeout=5,
+                            max_waiting=32,max_idle=60,open=False) as pool:
+            app.state.pool=pool
+            yield
+
+    def connection():
+        # 不运行 ASGI 生命周期的独立测试客户端使用一次性连接。
+        pool=getattr(app.state,"pool",None)
+        return pool.connection() if pool is not None else psycopg.connect(url)
+
+    app = FastAPI(title="知行", version="2.1.3",lifespan=lifespan,
                   openapi_url=None if production=="production" else "/openapi.json")
+
+    @app.exception_handler(PoolTimeout)
+    @app.exception_handler(TooManyRequests)
+    async def overloaded(request, exc):
+        return JSONResponse({"detail":"同步服务繁忙，请稍后重试"},status_code=503,
+                            headers={"Retry-After":"5"})
 
     @app.get("/notify.js", include_in_schema=False)
     def notification_worker():
@@ -111,7 +155,7 @@ def create_app(url=None, sender=None):
 
     def limit(subject, maximum):
         # 独立提交：失败登录回滚时不能把计数一起回滚。
-        with psycopg.connect(url) as db:
+        with connection() as db:
             db.execute("DELETE FROM zx_attempts WHERE until_at<=now()")
             count = db.execute("""INSERT INTO zx_attempts VALUES (%s,1,now()+interval '1 minute')
                 ON CONFLICT(subject) DO UPDATE SET attempts=zx_attempts.attempts+1
@@ -151,7 +195,7 @@ def create_app(url=None, sender=None):
         if not authorization.startswith("Bearer "):
             raise HTTPException(401, "请登录")
         key = digest(authorization[7:])
-        with psycopg.connect(url) as db:
+        with connection() as db:
             row = db.execute("SELECT account_id FROM zx_sessions WHERE digest=%s AND expires_at>now()", (key,)).fetchone()
         if not row:
             raise HTTPException(401, "登录已失效")
@@ -159,7 +203,7 @@ def create_app(url=None, sender=None):
 
     @app.get("/health")
     def health():
-        with psycopg.connect(url) as db:
+        with connection() as db:
             db.execute("SELECT 1 FROM zx_plans LIMIT 0")
         return {"status":"ok"}
 
@@ -184,7 +228,7 @@ def create_app(url=None, sender=None):
         limit("mail-ip:"+request.client.host,10)
         limit("mail:"+name,2)
         code=secrets.token_hex(12)
-        with psycopg.connect(url) as db:
+        with connection() as db:
             db.execute("DELETE FROM zx_mail WHERE expires_at<=now()")
             row=db.execute("SELECT verified_email FROM zx_accounts WHERE name=%s",(name,)).fetchone()
             if (data.purpose=="reset" and not (row and row[0])) or (data.purpose=="register" and row):
@@ -201,7 +245,7 @@ def create_app(url=None, sender=None):
     @app.post("/v1/reset",status_code=204)
     def reset(data: Reset,request: Request):
         limit("reset:"+request.client.host,10)
-        with psycopg.connect(url) as db:
+        with connection() as db:
             consume(db,data,"reset")
             row=db.execute("""UPDATE zx_accounts SET password_hash=%s
                 WHERE name=%s AND verified_email IS TRUE RETURNING id""",
@@ -214,7 +258,7 @@ def create_app(url=None, sender=None):
     @app.post("/v1/accounts", status_code=201)
     def register(data: Registration, request: Request):
         limit("register:"+request.client.host, 20)
-        with psycopg.connect(url) as db:
+        with connection() as db:
             if sender:
                 consume(db,data,"register")
             hashed = hasher.hash(data.password.get_secret_value())
@@ -228,7 +272,7 @@ def create_app(url=None, sender=None):
     def login(data: Credentials, request: Request):
         limit("login:"+request.client.host, 60)
         limit("account:"+data.name, 5)
-        with psycopg.connect(url) as db:
+        with connection() as db:
             row = db.execute("SELECT id,password_hash,key_check,generation FROM zx_accounts WHERE name=%s FOR UPDATE",(data.name,)).fetchone()
             try:
                 hasher.verify(row[1] if row else dummy, data.password.get_secret_value())
@@ -244,13 +288,13 @@ def create_app(url=None, sender=None):
 
     @app.delete("/v1/sessions/others", status_code=204)
     def revoke(auth=Depends(session)):
-        with psycopg.connect(url) as db:
+        with connection() as db:
             db.execute("DELETE FROM zx_sessions WHERE account_id=%s AND digest<>%s",auth)
         return Response(status_code=204)
 
     @app.get("/v1/trash")
     def trash(extended: bool = False, auth=Depends(session)):
-        with psycopg.connect(url) as db:
+        with connection() as db:
             db.execute("UPDATE zx_plans SET discarded=NULL WHERE account_id=%s AND discarded IS NOT NULL AND updated_at<=now()-interval '30 days'",(auth[0],))
             rows=db.execute("""SELECT plan_id,revision,discarded,coalesce(extended,false) FROM zx_plans WHERE account_id=%s
                 AND (%s OR NOT coalesce(extended,false))
@@ -259,13 +303,13 @@ def create_app(url=None, sender=None):
 
     @app.delete("/v1/sessions/current", status_code=204)
     def logout(auth=Depends(session)):
-        with psycopg.connect(url) as db:
+        with connection() as db:
             db.execute("DELETE FROM zx_sessions WHERE digest=%s",(auth[1],))
         return Response(status_code=204)
 
     @app.get("/v1/plans")
     def changes(after: int = Query(0, ge=0, le=2**53-1), extended: bool = False, auth=Depends(session)):
-        with psycopg.connect(url) as db:
+        with connection() as db:
             rows = db.execute("""SELECT plan_id,revision,payload FROM zx_plans
                 WHERE account_id=%s AND revision>%s AND coalesce(extended,false)=%s
                 ORDER BY revision LIMIT 50""",(auth[0],after,extended)).fetchall()
@@ -275,7 +319,7 @@ def create_app(url=None, sender=None):
     def put(plan_id: UUID, change: Change, extended: bool = False, auth=Depends(session)):
         owner = auth[0]
         payload = change.payload.model_dump() if change.payload else None
-        with psycopg.connect(url) as db:
+        with connection() as db:
             # 每账号串行分配修订号，避免后提交的小号被增量查询漏掉。
             version = db.execute("""UPDATE zx_accounts SET revision=revision+1
                 WHERE id=%s RETURNING revision""",(owner,)).fetchone()[0]

@@ -37,3 +37,9 @@ CREATE TABLE IF NOT EXISTS zx_plans (
 ALTER TABLE zx_plans ADD COLUMN IF NOT EXISTS discarded jsonb;
 -- v1.8 备份恢复时缺失该列，以 NULL 表示旧计划通道。
 ALTER TABLE zx_plans ADD COLUMN IF NOT EXISTS extended boolean DEFAULT false;
+-- 与旧数据 NULL 视为普通通道的查询保持一致。
+CREATE INDEX IF NOT EXISTS zx_channel_changes ON zx_plans
+    (account_id, (coalesce(extended,false)), revision);
+CREATE INDEX IF NOT EXISTS zx_attempt_expiry ON zx_attempts(until_at);
+CREATE INDEX IF NOT EXISTS zx_mail_expiry ON zx_mail(expires_at);
+CREATE INDEX IF NOT EXISTS zx_session_owner ON zx_sessions(account_id);

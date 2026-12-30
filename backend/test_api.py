@@ -17,7 +17,23 @@ class SyncTest(unittest.TestCase):
             raise RuntimeError("请使用独立测试库")
         migrate(url)
         migrate(url)
-        cls.api = TestClient(create_app(url))
+        cls.api = cls.enterClassContext(TestClient(create_app(url)))
+
+    def test_pool_rollback(self):
+        pool = self.api.app.state.pool
+        with self.assertRaises(ValueError):
+            with pool.connection() as db:
+                db.execute("UPDATE zx_accounts SET revision=99 WHERE name=%s",(self.user["name"],))
+                raise ValueError("rollback")
+        self.assertEqual(self.put(self.pc,0,packet()).json()["revision"],1)
+        self.assertLessEqual(pool.get_stats()["pool_size"],pool.max_size)
+
+    def test_restart_during_write(self):
+        # 保持业务写事务打开，同版本重启不应再锁业务表。
+        with self.api.app.state.pool.connection() as db:
+            db.execute("UPDATE zx_accounts SET revision=revision WHERE name=%s",(self.user["name"],))
+            with ThreadPoolExecutor(2) as pool:
+                list(pool.map(migrate,[os.environ["ZX_TEST_DATABASE_URL"]]*2))
 
     def setUp(self):
         self.user = {"name": uuid4().hex, "password": secrets.token_urlsafe(18)}

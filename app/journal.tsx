@@ -1,5 +1,5 @@
 import { clock } from "./planner"
-import { retryDelay, connectionError } from "./reconnect"
+import { retryDelay, connectionError, syncDelay } from "./reconnect"
 import { DailyAlert, DailyReview } from "./reminder-ui"
 import { exchange, type Choice, type Conflict } from "./sync"
 import { useState, useRef, useEffect, useCallback } from "react"
@@ -87,15 +87,18 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
   const decision = useRef<Choice | undefined>(undefined)
   const syncing = useRef(false)
   const failures = useRef(0)
+  const lastSync = useRef<{session:Session;at:number;retry:number}|undefined>(undefined)
   const pendingSettings = useRef(false)
   useEffect(()=>{
     if (!session.link || layer || conflict) return
     const link=session.link
+    const last=lastSync.current
+    let pending=last?.session!==session || !!decision.current
     let stopped=false
     let timer:number
     function schedule(ms:number) {
       clearTimeout(timer)
-      if (!stopped) timer=window.setTimeout(run,ms)
+      if (!stopped && (!document.hidden || pending)) timer=window.setTimeout(run,ms)
     }
     function offline() {
       setStatus("网络已断开 · 本机保留修改，联网后自动同步")
@@ -103,6 +106,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
     }
     function resume() {
       if (!document.hidden) schedule(100)
+      else if (!pending) clearTimeout(timer)
     }
     async function run() {
       if (stopped) return
@@ -116,7 +120,10 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
         if (await session.store?.read()!==session.raw) throw Error("其他窗口已修改档案，请锁定后重新登录。")
         const result=await exchange(session.book,link,decision.current,()=>stopped)
         if(stopped) return
-        if(result.book!==session.book) update(await persist(session,result.book))
+        const latest=result.book===session.book ? session : await persist(session,result.book)
+        if (latest!==session) update(latest)
+        pending=false
+        lastSync.current={session:latest,at:performance.now(),retry}
         decision.current=undefined
         failures.current=0
         setConflict(result.conflict)
@@ -137,7 +144,8 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
         }
       }
     }
-    schedule(350)
+    const delay=syncDelay(document.hidden,pending,last?.retry!==retry,performance.now()-(last?.at??0))
+    if (delay!==null) schedule(delay)
     window.addEventListener("online",resume)
     window.addEventListener("offline",offline)
     window.addEventListener("focus",resume)
