@@ -1,6 +1,7 @@
 """周期性备份，并在临时表中验证可恢复性。"""
 import os
 import time
+from tempfile import TemporaryDirectory
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -11,11 +12,25 @@ from backup import backup, restore
 def cycle(url, folder, key):
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     target = folder/f"zx-{stamp}-{uuid4().hex}.zxb"
-    pending = target.with_suffix(".partial")
-    backup(url,pending,key)
-    restore(url,pending,key,rehearsal=True)
-    pending.rename(target)
+    # 同一文件系统内原子发布；失败时只清理本次创建的工作目录。
+    with TemporaryDirectory(dir=folder,prefix=".zx-stage-") as tmp:
+        pending = Path(tmp)/"snapshot.partial"
+        backup(url,pending,key)
+        restore(url,pending,key,rehearsal=True)
+        pending.rename(target)
     return target
+
+
+def run_once(url, folder, key_file, marker):
+    try:
+        cycle(url,folder,key_file.read_bytes())
+        marker.touch()
+        print("备份与恢复演练通过",flush=True)
+        return 86400
+    except Exception as exc:
+        marker.unlink(missing_ok=True)
+        print("备份失败，10 分钟后重试",type(exc).__name__,flush=True)
+        return 600
 
 
 if __name__=="__main__":
@@ -25,13 +40,5 @@ if __name__=="__main__":
     folder.mkdir(parents=True,exist_ok=True)
     os.umask(0o077)
     while True:
-        try:
-            key = Path(os.environ["ZX_BACKUP_KEY_FILE"]).read_bytes()
-            cycle(os.environ["ZX_DATABASE_URL"],folder,key)
-            Path("/tmp/zx-verified").touch()
-            print("备份与恢复演练通过",flush=True)
-            time.sleep(86400)
-        except Exception as exc:
-            Path("/tmp/zx-verified").unlink(missing_ok=True)
-            print("备份失败，10 分钟后重试",type(exc).__name__,flush=True)
-            time.sleep(600)
+        time.sleep(run_once(os.environ["ZX_DATABASE_URL"],folder,
+                            Path(os.environ["ZX_BACKUP_KEY_FILE"]),Path("/tmp/zx-verified")))

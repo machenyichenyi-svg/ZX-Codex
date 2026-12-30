@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from uuid import uuid4
 
@@ -10,10 +11,35 @@ from psycopg.conninfo import make_conninfo
 
 from api import migrate
 from backup import backup, restore
-from maintenance import cycle
+from maintenance import cycle, run_once
 
 
 class BackupTest(unittest.TestCase):
+    def test_failed_cycle_preserves_previous_backup(self):
+        url = os.environ["ZX_TEST_DATABASE_URL"]
+        self.assertNotEqual(url, os.getenv("ZX_DATABASE_URL"))
+        migrate(url)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            key = folder/"key"
+            key.write_bytes(Fernet.generate_key())
+            marker = folder/"health"
+            self.assertEqual(run_once(url,folder,key,marker),86400)
+            old, = folder.glob("*.zxb")
+            before = old.read_bytes()
+            for failure in (patch("backup.os.fsync",side_effect=OSError(28,"disk full")),
+                            patch("maintenance.restore",side_effect=ValueError("invalid"))):
+                with failure:
+                    self.assertEqual(run_once(url,folder,key,marker),600)
+                self.assertFalse(marker.exists())
+                self.assertEqual(list(folder.glob("*.zxb")),[old])
+                self.assertFalse(list(folder.glob("*.partial")))
+                self.assertFalse(list(folder.glob(".zx-stage-*")))
+                self.assertTrue(old.read_bytes()==before)
+            self.assertEqual(run_once(url,folder,key,marker),86400)
+            self.assertTrue(marker.exists())
+            self.assertEqual(len(list(folder.glob("*.zxb"))),2)
+
     def test_recovery(self):
         url = os.environ["ZX_TEST_DATABASE_URL"]
         self.assertNotEqual(url, os.environ.get("ZX_DATABASE_URL"))

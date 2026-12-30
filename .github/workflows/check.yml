@@ -30,6 +30,7 @@ jobs:
       - run: python -m unittest discover -s backend -v
         env:
           ZX_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
+      - run: python scripts/check_compose.py
       - name: Start isolated stack and verify automatic recovery drill
         run: |
           export ZX_SECRET_DIR="$RUNNER_TEMP/keys" ZX_BACKUP_DIR="$RUNNER_TEMP/backup"

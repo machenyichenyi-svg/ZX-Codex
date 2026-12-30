@@ -90,7 +90,7 @@ def create_app(url=None, sender=None):
         raise ValueError("ZX_ENV 配置错误")
     if production=="production" and not sender:
         raise ValueError("生产环境需要邮件服务")
-    app = FastAPI(title="知行", version="2.1.0",
+    app = FastAPI(title="知行", version="2.1.1",
                   openapi_url=None if production=="production" else "/openapi.json")
 
     @app.get("/notify.js", include_in_schema=False)

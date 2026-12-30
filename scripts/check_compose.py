@@ -1,0 +1,51 @@
+"""无须 Docker 引擎，仅用虚构配置检查两个环境的最终 Compose 模型。"""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def verify(model, production):
+    services = model["services"]
+    expected = {"db":{"admin_password","db_password"}, "backup":{"backup_key","db_password"},
+                "api":{"db_password","smtp_password"} if production else {"db_password"}}
+    for name, service in services.items():
+        if service.get("privileged") or service.get("network_mode")=="host":
+            raise ValueError(f"{name}: 不允许特权或主机网络")
+        if {s["source"] for s in service.get("secrets",[])} != expected[name]:
+            raise ValueError(f"{name}: 密钥范围错误")
+        ports = [(p.get("host_ip"),str(p.get("published")),p["target"]) for p in service.get("ports",[])]
+        if ports != ([("127.0.0.1","8761",8761)] if name=="api" else []):
+            raise ValueError(f"{name}: 端口范围错误")
+        if not service.get("healthcheck",{}).get("test"):
+            raise ValueError(f"{name}: 缺少健康检查")
+    if set(services)!=set(expected):
+        raise ValueError("服务清单不匹配")
+    env = services["api"]["environment"]
+    if env["ZX_ENV"]!=("production" if production else "development"):
+        raise ValueError("运行环境不匹配")
+    if bool(env.get("ZX_SMTP_HOST"))!=production:
+        raise ValueError("邮件开关不匹配")
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--standalone",help="独立 Compose 可执行文件路径")
+    standalone=parser.parse_args().standalone
+    command=[standalone] if standalone else ["docker","compose"]
+    env={k:v for k,v in os.environ.items() if not k.startswith(("ZX_","COMPOSE_"))}
+    with tempfile.TemporaryDirectory() as folder:
+        env.update(COMPOSE_DISABLE_ENV_FILE="1",ZX_SECRET_DIR=str(Path(folder)/"keys"),
+                   ZX_BACKUP_DIR=str(Path(folder)/"backups"))
+        for production in (False, True):
+            args=command+["-f","compose.yaml"]
+            if production:
+                args+=["-f","compose.production.yaml"]
+                env.update(ZX_SMTP_HOST="mail.example.invalid",ZX_SMTP_USER="test@example.invalid")
+            data=subprocess.check_output(args+["config","--format","json"],cwd=ROOT,env=env)
+            verify(json.loads(data),production)
+            print("production OK" if production else "development OK")
