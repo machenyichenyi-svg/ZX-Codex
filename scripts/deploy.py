@@ -51,7 +51,7 @@ def probe(base):
     client=build_opener(ProxyHandler({}),NoRedirect())
     for path,status,expected in (
         ("/live",200,{"status":"ok"}),("/health",200,{"status":"ok"}),
-        ("/version",200,{"version":"2.3.0"}),
+        ("/version",200,{"version":"2.3.1"}),
         ("/",200,b'<meta name="zx-sync" content="cloud">'),
         ("/v1/plans",401,None),("/docs",404,None)):
         try:
@@ -79,6 +79,62 @@ def rollout(compose):
 def domain_ok(value):
     return len(value)<=253 and bool(re.fullmatch(
         r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}",value))
+
+
+def preflight(staging):
+    """只读检查，错误只报告配置项名称，不输出凭据内容。"""
+    errors=[]
+
+    def directory(name):
+        value=os.getenv(name,"")
+        if not value.strip():
+            errors.append("未配置 "+name)
+            return None
+        try:
+            path=Path(value).resolve(strict=True)
+            if not path.is_dir() or path.is_relative_to(ROOT):
+                raise ValueError
+        except (OSError,RuntimeError,ValueError):
+            errors.append(name+" 必须是项目外可访问的目录")
+            return None
+        if not staging and (path.parent/"stage-only").exists():
+            errors.append(name+" 不能使用预发布目录")
+        return path
+
+    keys=directory("ZX_SECRET_DIR")
+    backups=directory("ZX_BACKUP_DIR")
+    if keys and backups and (keys.is_relative_to(backups) or backups.is_relative_to(keys)):
+        errors.append("密钥目录与备份目录不能相同或互相包含")
+    for name in ("ZX_SMTP_HOST","ZX_SMTP_USER"):
+        value=os.getenv(name,"")
+        if not value.strip():
+            errors.append("未配置 "+name)
+        elif value!=value.strip() or "\n" in value or "\r" in value:
+            errors.append(name+" 含首尾空格或换行")
+    if keys:
+        values={}
+        for name in ("admin_password","db_password","backup_key","smtp_password"):
+            file=keys/name
+            try:
+                if file.is_symlink() or not file.is_file():
+                    raise ValueError
+                data=file.read_bytes().strip()
+                if not data or b"\0" in data:
+                    raise ValueError
+                if name=="backup_key":
+                    raw=base64.b64decode(data,altchars=b"-_",validate=True)
+                    if len(raw)!=32:
+                        raise ValueError
+                else:
+                    data.decode("utf8")
+                values[name]=data
+            except (OSError,ValueError):
+                errors.append(name+" 缺失、不可读或格式无效")
+        if "db_password" in values and values["db_password"]==values.get("admin_password"):
+            errors.append("管理员与应用密码不能相同")
+    if errors:
+        raise SystemExit("部署预检未通过：\n- "+"\n- ".join(errors))
+    return backups
 
 
 def main():
@@ -125,12 +181,10 @@ def main():
         compose("ps")
         compose("stats","--no-stream")
         return
-    backups=Path(os.environ["ZX_BACKUP_DIR"]).resolve(strict=True)
-    if not args.stage and (backups.parent/"stage-only").exists():
-        raise SystemExit("正式部署不能使用预发布备份目录")
-    if backups.is_relative_to(ROOT) or not backups.is_dir():
-        raise SystemExit("备份目录应位于项目外")
     if args.action=="mirror":
+        backups=Path(os.environ["ZX_BACKUP_DIR"]).resolve(strict=True)
+        if (backups.parent/"stage-only").exists() or backups.is_relative_to(ROOT) or not backups.is_dir():
+            raise SystemExit("请使用项目外的正式备份目录")
         from sys import path
         path.insert(0,str(ROOT/"backend"))
         from replicate import replicate
@@ -145,17 +199,7 @@ def main():
             raise SystemExit("没有已完成的自动备份")
         print("已校验副本数量",count)
         return
-    keys=Path(os.environ["ZX_SECRET_DIR"]).resolve(strict=True)
-    if not args.stage and (keys.parent/"stage-only").exists():
-        raise SystemExit("正式部署不能使用预发布密钥")
-    if keys.is_relative_to(ROOT) or keys.is_relative_to(backups) or backups.is_relative_to(keys):
-        raise SystemExit("密钥须在项目外与备份隔离")
-    for name in ("admin_password","db_password","backup_key","smtp_password"):
-        file=keys/name
-        if file.is_symlink() or not file.is_file() or not file.read_bytes().strip():
-            raise SystemExit("缺少有效密钥："+name)
-    if (keys/"db_password").read_bytes().strip()==(keys/"admin_password").read_bytes().strip():
-        raise SystemExit("管理员与应用密码不能相同")
+    backups=preflight(args.stage)
     model=json.loads(subprocess.check_output(cmd+["config","--format","json"],cwd=ROOT))
     verify(model,True,args.https,args.stage)
     print("配置预检通过，备份卷可用 MiB:",shutil.disk_usage(backups).free//1048576)

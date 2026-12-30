@@ -13,11 +13,34 @@ from replicate import replicate
 from api import create_app, migrate
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from deploy import probe, rollout, configure_stage
+from deploy import probe, rollout, configure_stage, preflight
 from check_compose import verify_images
 
 
 class DeploymentTest(unittest.TestCase):
+    def test_missing_settings_are_reported_together(self):
+        with patch.dict(os.environ,{},clear=True), self.assertRaises(SystemExit) as failure:
+            preflight(False)
+        for name in ("ZX_SECRET_DIR","ZX_BACKUP_DIR","ZX_SMTP_HOST","ZX_SMTP_USER"):
+            self.assertIn(name,str(failure.exception))
+
+    def test_invalid_settings_do_not_leak_or_change_secrets(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ,
+                ZX_STAGE_DIR=str(Path(temp)/"stage")):
+            configure_stage(True)
+            self.assertEqual(preflight(True),Path(os.environ["ZX_BACKUP_DIR"]))
+            keys=Path(os.environ["ZX_SECRET_DIR"])
+            (keys/"backup_key").write_bytes(b"private-fixture")
+            (keys/"smtp_password").unlink()
+            (keys/"db_password").write_bytes((keys/"admin_password").read_bytes())
+            with self.assertRaises(SystemExit) as failure:
+                preflight(False)
+            message=str(failure.exception)
+            for problem in ("预发布","backup_key","smtp_password","密码不能相同"):
+                self.assertIn(problem,message)
+            self.assertNotIn("private-fixture",message)
+            self.assertEqual((keys/"backup_key").read_bytes(),b"private-fixture")
+
     def test_stage_isolation(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ,
                 ZX_STAGE_DIR=str(Path(temp)/"stage"),ZX_SMTP_HOST="real.invalid",
