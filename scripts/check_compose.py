@@ -9,19 +9,25 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def verify(model, production):
+def verify(model, production, https=False):
     services = model["services"]
     expected = {"db":{"admin_password","db_password"}, "backup":{"backup_key","db_password"},
                 "api":{"db_password","smtp_password"} if production else {"db_password"}}
+    if https:
+        expected["gateway"]=set()
+        gateway=model["services"]["gateway"]
+        if not production or gateway.get("network_mode")!="service:api" or services["api"]["environment"].get("ZX_LOCAL_PROXY")!="1":
+            raise ValueError("HTTPS 入口必须与仅监听回环的生产 API 共享网络")
     for name, service in services.items():
         if service.get("privileged") or service.get("network_mode")=="host":
             raise ValueError(f"{name}: 不允许特权或主机网络")
         if {s["source"] for s in service.get("secrets",[])} != expected[name]:
             raise ValueError(f"{name}: 密钥范围错误")
         ports = [(p.get("host_ip"),str(p.get("published")),p["target"]) for p in service.get("ports",[])]
-        if ports != ([("127.0.0.1","8761",8761)] if name=="api" else []):
+        allowed=[(None,"80",80),(None,"443",443)] if https else [("127.0.0.1","8761",8761)]
+        if ports != (allowed if name=="api" else []):
             raise ValueError(f"{name}: 端口范围错误")
-        if not service.get("healthcheck",{}).get("test"):
+        if name!="gateway" and not service.get("healthcheck",{}).get("test"):
             raise ValueError(f"{name}: 缺少健康检查")
     if set(services)!=set(expected):
         raise ValueError("服务清单不匹配")
@@ -49,3 +55,7 @@ if __name__=="__main__":
             data=subprocess.check_output(args+["config","--format","json"],cwd=ROOT,env=env)
             verify(json.loads(data),production)
             print("production OK" if production else "development OK")
+        env["ZX_DOMAIN"]="test.example.invalid"
+        data=subprocess.check_output(args+["-f","compose.https.yaml","config","--format","json"],cwd=ROOT,env=env)
+        verify(json.loads(data),True,True)
+        print("HTTPS OK")

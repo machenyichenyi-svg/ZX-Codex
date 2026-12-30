@@ -90,7 +90,7 @@ def create_app(url=None, sender=None):
         raise ValueError("ZX_ENV 配置错误")
     if production=="production" and not sender:
         raise ValueError("生产环境需要邮件服务")
-    app = FastAPI(title="知行", version="2.1.1",
+    app = FastAPI(title="知行", version="2.1.2",
                   openapi_url=None if production=="production" else "/openapi.json")
 
     @app.get("/notify.js", include_in_schema=False)
@@ -130,7 +130,7 @@ def create_app(url=None, sender=None):
             '<link rel="manifest" href="/app.webmanifest"><link rel="apple-touch-icon" href="/icon.png"></head>',1)
         if sender:
             html=html.replace("<head>",'<head><meta name="zx-mail" content="enabled">',1)
-        role=getattr(app.state,"lan_role","local")
+        role=getattr(app.state,"lan_role","cloud" if production=="production" else "local")
         return HTMLResponse(html.replace("<head>", f'<head><meta name="zx-sync" content="{role}">', 1),
                             headers={"X-Frame-Options":"DENY"})
 

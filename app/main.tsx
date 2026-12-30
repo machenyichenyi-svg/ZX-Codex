@@ -153,7 +153,7 @@ function Gate({start}:{start:(s:Session)=>void}) {
         <form onSubmit={submit} key={String(creating)}>
           <fieldset disabled={busy}>
             {server && <select aria-label="账号模式" value={mode} onChange={e=>{modeTo(e.target.value);switchMode(false)}}>
-              <option value="sync">档案同步 · {role==="phone"?"已配对 · 登录电脑端同一账号":role==="desktop"?"电脑端":"本机测试"}</option>
+              <option value="sync">档案同步 · {role==="cloud"?"云端测试":role==="phone"?"已配对 · 登录电脑端同一账号":role==="desktop"?"电脑端":"本机测试"}</option>
               <option value="offline">离线解锁同步副本</option>
               <option value="local">仅本机账号</option>
             </select>}
@@ -219,7 +219,7 @@ function App(){
   return session?<Journal initial={session} leave={()=>{if(session.link) void logout(session.link);set(null)}}/>:<Gate start={set}/>
 }
 document.documentElement.style.setProperty("--green", BRAND_COLOR)
-document.title = APP_NAME + " · 本地版"
+document.title = APP_NAME + (role==="cloud"?" · 云端测试":" · 本地版")
 if (server && "serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("message",event=>{
     if (event.data==="zx-review") window.dispatchEvent(new Event("zx-review"))

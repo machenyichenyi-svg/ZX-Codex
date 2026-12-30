@@ -1,0 +1,25 @@
+# 仅在显式选择 HTTPS 入口时启用。API 与 Caddy 共享网络栈，后端只监听回环。
+services:
+  api:
+    ports: !override
+      - "80:80"
+      - "443:443"
+    environment:
+      ZX_LOCAL_PROXY: "1"
+  gateway:
+    image: caddy:2.11.9-alpine
+    network_mode: service:api
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+    environment:
+      ZX_DOMAIN: ${ZX_DOMAIN:?set domain}
+    volumes:
+      - ./backend/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - gateway_config:/config
+volumes:
+  certificates:
+  gateway_config:

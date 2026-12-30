@@ -169,7 +169,7 @@ export function Settings({store,link}: {store: Store | null;link?:Link}) {
           {role && <button disabled={disabled} onClick={()=>security(async()=>{
             const res=await fetch("/health",{cache:"no-store",signal:AbortSignal.timeout(5000)})
             if(res.status===403) return fault("配对已失效，请刷新并重新配对。")
-            if(!res.ok || (await res.json()).status!=="ok") return fault("服务不可用，请检查电脑端。")
+            if(!res.ok || (await res.json()).status!=="ok") return fault(role==="cloud"?"云端连接失败，请稍后重试。":"服务不可用，请检查电脑端。")
             note(role==="phone"?"HTTPS 配对有效，数据库连接正常。":"同步服务与数据库连接正常。")
           })}><ShieldCheck/>检测连接<ChevronRight/></button>}
           {link && <>
