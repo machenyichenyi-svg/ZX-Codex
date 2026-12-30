@@ -138,7 +138,7 @@ def create_app(url=None, sender=None):
         pool=getattr(app.state,"pool",None)
         return pool.connection() if pool is not None else psycopg.connect(url)
 
-    app = FastAPI(title="知行", version="2.2.1",lifespan=lifespan,
+    app = FastAPI(title="知行", version="2.3.0",lifespan=lifespan,
                   openapi_url=None if production=="production" else "/openapi.json")
 
     @app.exception_handler(PoolTimeout)

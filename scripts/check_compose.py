@@ -16,9 +16,15 @@ def verify_images(services):
         raise ValueError("备份服务必须复用本项目构建的 API 镜像")
 
 
-def verify(model, production, https=False):
+def verify(model, production, https=False, staging=False):
     services = model["services"]
     verify_images(services)
+    if staging:
+        env=services["api"]["environment"]
+        if (https or not production or model["name"]!="zhixing-stage"
+                or env.get("ZX_SMTP_HOST")!="127.0.0.1"
+                or model["volumes"]["data"]["name"]!="zhixing-stage_data"):
+            raise ValueError("预发布环境未隔离")
     expected = {"db":{"admin_password","db_password"}, "backup":{"backup_key","db_password"},
                 "api":{"db_password","smtp_password"} if production else {"db_password"}}
     if https:
@@ -32,7 +38,7 @@ def verify(model, production, https=False):
         if {s["source"] for s in service.get("secrets",[])} != expected[name]:
             raise ValueError(f"{name}: 密钥范围错误")
         ports = [(p.get("host_ip"),str(p.get("published")),p["target"]) for p in service.get("ports",[])]
-        allowed=[(None,"80",80),(None,"443",443)] if https else [("127.0.0.1","8761",8761)]
+        allowed=[(None,"80",80),(None,"443",443)] if https else [("127.0.0.1","18761" if staging else "8761",8761)]
         if ports != (allowed if name=="api" else []):
             raise ValueError(f"{name}: 端口范围错误")
         if name!="gateway" and not service.get("healthcheck",{}).get("test"):
@@ -67,3 +73,7 @@ if __name__=="__main__":
         data=subprocess.check_output(args+["-f","compose.https.yaml","config","--format","json"],cwd=ROOT,env=env)
         verify(json.loads(data),True,True)
         print("HTTPS OK")
+        data=subprocess.check_output(args+["-p","zhixing-stage","-f","compose.staging.yaml",
+                                           "config","--format","json"],cwd=ROOT,env=env)
+        verify(json.loads(data),True,staging=True)
+        print("staging OK")

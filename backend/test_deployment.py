@@ -13,11 +13,28 @@ from replicate import replicate
 from api import create_app, migrate
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from deploy import probe, rollout
+from deploy import probe, rollout, configure_stage
 from check_compose import verify_images
 
 
 class DeploymentTest(unittest.TestCase):
+    def test_stage_isolation(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ,
+                ZX_STAGE_DIR=str(Path(temp)/"stage"),ZX_SMTP_HOST="real.invalid",
+                ZX_SECRET_DIR="production",ZX_BACKUP_DIR="production"):
+            configure_stage(True)
+            keys=Path(os.environ["ZX_SECRET_DIR"])
+            self.assertEqual(keys.parent,Path(temp).resolve()/"stage")
+            self.assertEqual(os.environ["ZX_SMTP_HOST"],"127.0.0.1")
+            self.assertNotEqual(os.environ["ZX_BACKUP_DIR"],"production")
+            original=(keys/"backup_key").read_bytes()
+            with self.assertRaises(FileExistsError):
+                configure_stage(True)
+            configure_stage(False)
+            self.assertEqual(original,(keys/"backup_key").read_bytes())
+            (keys/"db_password").unlink()
+            with self.assertRaises(SystemExit):
+                configure_stage(False)
     def test_shared_image(self):
         services={"api":{"image":"sample-api","build":{"context":"."}},
                   "backup":{"image":"sample-api","pull_policy":"never"}}

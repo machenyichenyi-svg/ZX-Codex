@@ -1,4 +1,22 @@
-# 知行 v2.2.1 · 本机、局域网与容器测试
+# 知行 v2.3.0 · 本机、预发布与云端部署
+
+## 预发布：先在本机试新版
+
+使用 Python 3.12、Docker Compose 和本机 Docker 引擎。在项目根目录执行：
+
+```sh
+python scripts/deploy.py init --stage
+python scripts/deploy.py check --stage
+python scripts/deploy.py up --stage
+python scripts/deploy.py verify --stage
+python scripts/deploy.py status --stage
+python scripts/deploy.py stop --stage
+```
+
+- init 仅首次运行，创建用户主目录下的 .zhixing-stage，不覆盖已有目录。可用 ZX_STAGE_DIR 指定项目外的新路径，之后必须保持一致。Linux 普通用户需在首次启动前为 UID 10001 授予备份子目录读写权限（例如用 setfacl）。不要提交或分享密钥，勿混用正式目录。
+- 固定使用 zhixing-stage 项目、独立数据库卷和 http://127.0.0.1:18761 。生产模式下邮件地址指向容器回环，不向外投递，不能用真实邮件完成注册。只用虚构数据；仅用于部署验收，不是公网服务。stop 保留数据库，下次直接 up。不要删除密钥后重新初始化，否则无法打开原库。
+- 每次改功能先运行项目检查，再执行 up 和 verify。检查 /version、首页和未登录访问限制。预发布不支持 --https 或 mirror。正式环境不带 --stage；勿把测试卷、账号或备份复制到正式环境。
+- 正式上线前准备独立 Linux 主机、域名、邮件服务和异地备份位置。按下文配置正式环境，在服务器回环先验收，再配置 HTTPS 并从外网复验。先用虚构账号验证邮件及跨端同步，再开放内测。
 
 ## 镜像构建与排查
 

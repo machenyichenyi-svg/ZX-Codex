@@ -1,0 +1,7 @@
+services:
+  api:
+    ports: !override
+      - "127.0.0.1:18761:8761"
+    environment:
+      ZX_SMTP_HOST: "127.0.0.1"
+      ZX_SMTP_USER: "staging@example.invalid"
