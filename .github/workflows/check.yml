@@ -43,4 +43,6 @@ jobs:
           trap 'docker compose down -v' EXIT
           docker compose up --build --wait --wait-timeout 240
           curl -fsS http://127.0.0.1:8761/health
+          node backend/sync-check.mjs
+          docker compose run --rm --no-deps backup snapshot
           sudo find "$ZX_BACKUP_DIR" -name '*.zxb' | grep -q .

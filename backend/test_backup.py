@@ -11,10 +11,37 @@ from psycopg.conninfo import make_conninfo
 
 from api import migrate
 from backup import backup, restore
-from maintenance import cycle, run_once
+from maintenance import cycle, run_once, before_upgrade
 
 
 class BackupTest(unittest.TestCase):
+    def test_before_upgrade(self):
+        url=os.environ["ZX_TEST_DATABASE_URL"]
+        self.assertNotEqual(url,os.getenv("ZX_DATABASE_URL"))
+        schema="upgrade_"+uuid4().hex
+        isolated=make_conninfo(url,options="-c search_path="+schema)
+        with tempfile.TemporaryDirectory() as tmp, psycopg.connect(url,autocommit=True) as admin:
+            admin.execute("CREATE SCHEMA "+schema)
+            try:
+                root=Path(tmp)
+                key=Fernet.generate_key()
+                self.assertIsNone(before_upgrade(isolated,root,key))
+                migrate(isolated)
+                with psycopg.connect(isolated) as db:
+                    db.execute("INSERT INTO zx_accounts(id,name,password_hash) VALUES (%s,'test','fixture')",(uuid4(),))
+                path=before_upgrade(isolated,root,key)
+                self.assertTrue(path.is_file())
+                with patch("maintenance.restore",side_effect=ValueError("invalid")):
+                    with self.assertRaises(ValueError):
+                        before_upgrade(isolated,root,key)
+                self.assertEqual(list(root.glob("*.zxb")),[path])
+                with psycopg.connect(isolated) as db:
+                    db.execute("DROP TABLE zx_plans")
+                with self.assertRaises(RuntimeError):
+                    before_upgrade(isolated,root,key)
+            finally:
+                admin.execute("DROP SCHEMA "+schema+" CASCADE")
+
     def test_failed_cycle_preserves_previous_backup(self):
         url = os.environ["ZX_TEST_DATABASE_URL"]
         self.assertNotEqual(url, os.getenv("ZX_DATABASE_URL"))

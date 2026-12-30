@@ -5,9 +5,46 @@ import os
 import re
 import shutil
 import subprocess
+import time
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 from pathlib import Path
 
 from check_compose import ROOT, verify
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args):
+        return None
+
+
+def probe(base):
+    client=build_opener(ProxyHandler({}),NoRedirect())
+    for path,status,expected in (
+        ("/live",200,{"status":"ok"}),("/health",200,{"status":"ok"}),
+        ("/version",200,{"version":"2.2.0"}),
+        ("/",200,b'<meta name="zx-sync" content="cloud">'),
+        ("/v1/plans",401,None),("/docs",404,None)):
+        try:
+            response=client.open(base+path,timeout=8)
+        except HTTPError as error:
+            response=error
+        with response:
+            if response.status!=status:
+                raise RuntimeError(f"{path} 预期 {status}，实际 {response.status}")
+            if expected is not None:
+                data=response.read(65536)
+                if not (expected in data if path=="/" else json.loads(data)==expected):
+                    raise RuntimeError(path+" 内容或版本不符")
+    print("服务、数据库、版本、云端首页及访问控制验收通过")
+
+
+def rollout(compose):
+    compose("build","api","backup")
+    compose("up","--no-recreate","-d","--wait","--wait-timeout","120","db")
+    compose("run","--rm","--no-deps","backup","snapshot")
+    compose("up","--no-build","--no-deps","-d","--wait","--wait-timeout","180","api")
+    compose("up","--no-build","--no-deps","-d","--wait","--wait-timeout","300","backup")
 
 
 def domain_ok(value):
@@ -17,7 +54,7 @@ def domain_ok(value):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("action", choices=["check","up","status","mirror"],nargs="?",default="check")
+    parser.add_argument("action", choices=["check","up","verify","status","mirror"],nargs="?",default="check")
     parser.add_argument("--https",action="store_true")
     parser.add_argument("--standalone")
     args=parser.parse_args()
@@ -27,6 +64,10 @@ def main():
         if not domain_ok(os.getenv("ZX_DOMAIN","")):
             raise SystemExit("ZX_DOMAIN 仅允许小写完整域名，不含协议、端口或路径")
         files.append("compose.https.yaml")
+    base="https://"+os.environ["ZX_DOMAIN"] if args.https else "http://127.0.0.1:8761"
+    if args.action=="verify":
+        probe(base)
+        return
     cmd=([args.standalone] if args.standalone else ["docker","compose"])+["-p","zhixing-prod"]
     for file in files:
         cmd.extend(["-f",file])
@@ -67,11 +108,18 @@ def main():
     verify(model,True,args.https)
     print("配置预检通过，备份卷可用 MiB:",shutil.disk_usage(backups).free//1048576)
     if args.action=="up":
-        compose("up","--build","-d","--wait","--wait-timeout","300","--remove-orphans")
-        compose("ps")
+        rollout(compose)
         if args.https:
-            subprocess.run(["curl","--fail","--silent","--show-error","--retry","6","--retry-connrefused",
-                            "--max-time","10","https://"+os.environ["ZX_DOMAIN"]+"/health"],check=True)
+            compose("up","-d","--no-deps","--wait","gateway")
+        compose("ps")
+        for attempt in range(7):
+            try:
+                probe(base)
+                break
+            except OSError:
+                if attempt==6:
+                    raise
+                time.sleep(5)
 
 
 if __name__=="__main__":

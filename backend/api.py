@@ -138,7 +138,7 @@ def create_app(url=None, sender=None):
         pool=getattr(app.state,"pool",None)
         return pool.connection() if pool is not None else psycopg.connect(url)
 
-    app = FastAPI(title="知行", version="2.1.4",lifespan=lifespan,
+    app = FastAPI(title="知行", version="2.2.0",lifespan=lifespan,
                   openapi_url=None if production=="production" else "/openapi.json")
 
     @app.exception_handler(PoolTimeout)
@@ -214,8 +214,14 @@ def create_app(url=None, sender=None):
     @app.get("/health")
     def health():
         with connection() as db:
-            db.execute("SELECT 1 FROM zx_plans LIMIT 0")
+            db.execute("SELECT revision,payload,extended FROM zx_plans LIMIT 0")
+            db.execute("SELECT public_id,security_notice FROM zx_sessions LIMIT 0")
+            db.execute("SELECT verified_email FROM zx_accounts LIMIT 0")
         return {"status":"ok"}
+
+    @app.get("/version",include_in_schema=False)
+    def version():
+        return {"version":app.version}
 
     @app.get("/live")
     def live():

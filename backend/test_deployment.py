@@ -1,9 +1,59 @@
+import os
+import socket
+import sys
 import tempfile
+import threading
+import time
+import uvicorn
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from replicate import replicate
+from api import create_app, migrate
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+from deploy import probe, rollout
+
+
+class DeploymentTest(unittest.TestCase):
+    def test_snapshot_failure_blocks_replacement(self):
+        calls=[]
+        def compose(*args):
+            calls.append(args)
+            if args[-1]=="snapshot":
+                raise OSError("disk full")
+        with self.assertRaises(OSError):
+            rollout(compose)
+        self.assertEqual([args[0] for args in calls],["build","up","run"])
+        self.assertIn("--no-recreate",calls[1])
+        self.assertEqual(calls[1][-1],"db")
+
+    def test_production_probe(self):
+        url=os.environ["ZX_TEST_DATABASE_URL"]
+        self.assertNotEqual(url,os.getenv("ZX_DATABASE_URL"))
+        migrate(url)
+        with patch.dict(os.environ,ZX_ENV="production"):
+            app=create_app(url,sender=lambda *_:None)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0))
+            base="http://127.0.0.1:"+str(sock.getsockname()[1])
+            server=uvicorn.Server(uvicorn.Config(app,log_level="error",ws="none"))
+            thread=threading.Thread(target=server.run,kwargs={"sockets":[sock]},daemon=True)
+            thread.start()
+            try:
+                for _ in range(100):
+                    if server.started:
+                        break
+                    time.sleep(.05)
+                self.assertTrue(server.started)
+                probe(base)
+                app.version="2.1.4"
+                with self.assertRaisesRegex(RuntimeError,"/version"):
+                    probe(base)
+            finally:
+                server.should_exit=True
+                thread.join(5)
 
 
 class ReplicaTest(unittest.TestCase):
