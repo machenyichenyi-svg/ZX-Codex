@@ -15,8 +15,9 @@ import { openArchive, readArchiveFile, safeMessage, type Store, type Snapshot } 
 import { derive, seal } from "./vault"
 import { useApp, Modal } from "./ui"
 import { revokeOthers, trash, restorePlan, type Link } from "./sync"
+import { AccountPanel, Policies } from "./security"
 type Mode = "main" | "protect" | "export" | "import"
-export function Settings({store,link}: {store: Store | null;link?:Link}) {
+export function Settings({store,link,raw}: {store: Store | null;link?:Link;raw:string}) {
   const role=document.querySelector<HTMLMetaElement>('meta[name="zx-sync"]')?.content
   const [deleted,showDeleted]=useState<Awaited<ReturnType<typeof trash>>>()
   const { book, save, secret, lock, storage, fileLabel, pop, error, busy } = useApp()
@@ -240,6 +241,8 @@ export function Settings({store,link}: {store: Store | null;link?:Link}) {
               </button>}
             </>
           )}
+          {store && (link || store.erase) && <AccountPanel link={link} store={store} raw={raw} onExport={()=>go("export")}/>}
+          <Policies/>
           <p className="hint">
             当前共 {book.rows.length} 条记录。
             {secret

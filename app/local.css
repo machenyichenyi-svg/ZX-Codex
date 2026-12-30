@@ -466,6 +466,14 @@ header {
   .sync-panel .actions span { min-width:0;flex:1 1 155px }
 }
 .sync-panel .stack { margin-top:12px }
+.zx-security,.zx-policies {min-width:0;width:100%;display:grid;gap:8px;text-align:left}
+.zx-security {border:1px solid #354147;padding:14px;border-radius:14px;margin:12px 0}
+.zx-security legend {padding:0 6px;color:#82ddc5}
+.zx-security button,.zx-security input {min-height:44px;width:100%;border-radius:9px;padding:10px;background:#20292e;color:#e0eeeb;text-align:left}
+.zx-security .danger {color:#ffaaa6}
+.zx-security small,.zx-policies p {display:block;line-height:1.65;color:#adbdbd;font-size:13px;overflow-wrap:anywhere}
+.zx-policies summary {cursor:pointer;font-size:13px;line-height:2.5;color:#a8c6c1}
+.zx-policies details[open] {max-height:40vh;overflow:auto}
 @media(max-width: 768px) {
   .phone-dock {
     position:fixed; bottom:0; left:0; right:0; z-index:3;

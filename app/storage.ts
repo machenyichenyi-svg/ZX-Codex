@@ -9,6 +9,7 @@ export interface Store {
   type: "file" | "browser"
   name: string
   read(): Promise<string>
+  erase?(expected:string): Promise<void>
   permit?(): Promise<boolean>
   write(next: string, expected: string, original?: boolean): Promise<void>
   history?(): Promise<Snapshot[]>
@@ -312,6 +313,23 @@ export function browserSlot(key: string, name: string): Store {
     type: "browser",
     name,
     read: () => access(key),
+    async erase(expected) {
+      const db=await database()
+      try {
+        await new Promise<void>((resolve,reject)=>{
+          const tx=db.transaction("book","readwrite")
+          const obj=tx.objectStore("book")
+          const read=obj.get(key)
+          read.onsuccess=()=>{
+            if (!expected || read.result!==expected) return tx.abort()
+            obj.delete(key)
+            obj.delete(range(key))
+          }
+          tx.oncomplete=()=>resolve()
+          tx.onabort=()=>reject(Error(conflict))
+        })
+      } finally { db.close() }
+    },
     history: () => history(key),
     snapshot: item => access([key,item.time,item.id,item.original ? 1 : 0]),
     async write(next, expected, original) {

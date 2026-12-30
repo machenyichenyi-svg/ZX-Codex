@@ -7,6 +7,7 @@ import { login, register } from "./accounts"
 import Journal from "./journal"
 import { connect, logout, signUp, sendCode, resetPassword } from "./sync"
 import { derive, seal, unlock } from "./vault"
+import { Policies } from "./security"
 
 // 仅保留当前页面的一份加密口令；刷新、关闭或主动忘记后重新输入。
 let quick: {name:string; raw:string} | undefined
@@ -16,6 +17,10 @@ const server = !!role
 const mailEnabled=!!document.querySelector('meta[name="zx-mail"]')
 
 const remembered = "zhixing.lastAccount"
+window.addEventListener("zx-forget",()=>{
+  quick=undefined
+  try {localStorage.removeItem(remembered)} catch { /* 存储不可用 */ }
+})
 function lastAccount() {
   try { return localStorage.getItem(remembered) || "" } catch { return "" }
 }
@@ -208,6 +213,7 @@ function Gate({start}:{start:(s:Session)=>void}) {
             <button className="auth-submit" type="submit">{busy?"处理中…":resetting?"重置登录密码":creating?"注册账号":"登录"}<ArrowRight size={18}/></button>
           </fieldset>
         </form>
+        <Policies/>
         {role==="desktop" && <a className="more" href="/devices" target="_blank" rel="noopener">连接手机 · 设备配对</a>}
         <small className="auth-local"><ShieldCheck size={15}/>{mode==="sync"?"同步范围可在设置中调整 · 仅用虚构数据":mode==="offline"?"本机副本 · 联网登录后同步":"本机加密保存 · 不跨设备同步"}</small>
       </div>

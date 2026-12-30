@@ -2,13 +2,15 @@
 import assert from "node:assert/strict"
 import "fake-indexeddb/auto"
 import { IDBFactory } from "fake-indexeddb"
-import { signUp, connect, exchange, logout, trash, restorePlan, revokeOthers } from "../app/sync.ts"
+import { signUp, connect, exchange, logout, trash, restorePlan, revokeOthers, personalData, changePassword, removeAccount } from "../app/sync.ts"
 import { draft, prepare } from "../app/model.ts"
 import { persist } from "../app/storage.ts"
 import { seal, derive } from "../app/vault.ts"
 
 const http = globalThis.fetch
-globalThis.fetch = (path, options) => http("http://127.0.0.1:8761"+path, options)
+const port=Number(process.env.ZX_TEST_PORT||8761)
+assert.ok(Number.isInteger(port) && port>0 && port<=65535)
+globalThis.fetch = (path, options) => http("http://127.0.0.1:"+port+path, options)
 const name=crypto.randomUUID(), pass=crypto.randomUUID(), secret=crypto.randomUUID()
 await signUp(name,pass,secret)
 await assert.rejects(connect(name,pass,pass,false),/口令/)
@@ -88,8 +90,21 @@ assert.equal(resumed.conflict.local.text,"暂停期间")
 assert.equal(resumed.conflict.remote.text,"远端昵称")
 const chosen=await exchange(resumed.book,back.link,{conflict:resumed.conflict,keep:"remote"})
 assert.deepEqual(chosen.book.profile,concurrent.book.profile)
+const exported=await personalData(back.link,chosen.book)
+assert.equal(exported.name,name)
+assert.equal(exported.local.sync,undefined)
+assert.ok(exported.records.some(entry=>entry.row.text==="远端昵称"))
+assert.ok(exported.sessions.every(d=>!d.token && !d.digest))
 await revokeOthers(back.link)
 await assert.rejects(exchange(other,phone.link),/过期/)
 await Promise.all([pc,back,phone].map(s=>logout(s.link)))
 await assert.rejects(exchange(accepted.book,back.link),/过期/)
-console.log("通过：九类记录、资料字段合并、暂停与恢复、冲突选择、回收站、离线及注销")
+const current=await connect(name,pass,secret,false)
+const replacement=crypto.randomUUID()
+await changePassword(current.link,pass,replacement)
+await assert.rejects(connect(name,pass,secret,false),/错误/)
+const changedLogin=await connect(name,replacement,secret,false)
+assert.deepEqual((await personalData(changedLogin.link,changedLogin.book)).records,exported.records)
+await removeAccount(changedLogin.link,replacement,"注销同步账号")
+await assert.rejects(connect(name,replacement,secret,false),/错误/)
+console.log("通过：九类记录、资料字段合并、暂停与恢复、冲突选择、回收站、离线、导出、改密与注销")

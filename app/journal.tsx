@@ -70,6 +70,16 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
   const wait = useRef(false),
     idle = useRef(Date.now())
   const [status, setStatus] = useState("等待同步")
+  const [alertLogin,alertState]=useState(!!initial.link?.securityNotice)
+  useEffect(()=>{
+    const warn=()=>alertState(true), clear=()=>alertState(false)
+    window.addEventListener("zx-security",warn)
+    window.addEventListener("zx-ack",clear)
+    return ()=>{
+      window.removeEventListener("zx-security",warn)
+      window.removeEventListener("zx-ack",clear)
+    }
+  },[])
   const [conflict, setConflict] = useState<Conflict>()
   const [reviewRequested,requestReview] = useState(false)
   useEffect(()=>{
@@ -412,6 +422,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
           </header>
           <div className="body">
             {book.sync && <section className="panel sync-panel">
+              {alertLogin && <p role="alert">检测到其他登录会话或近期密码错误。<button className="more" onClick={()=>pop({type:"settings"})}>检查登录设备</button></p>}
               <div className="actions">
                 <span role="status">{session.link ? status : "离线副本 · 重新联网登录后同步"}</span>
                 {session.link && !conflict && <button className="more" disabled={busy} onClick={()=>refreshSync(n=>n+1)}>立即同步</button>}
@@ -489,7 +500,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
       {layer?.type === "profile" && <Profile />}
       {layer?.type === "day" && <Day day={layer.day!} />}
       {layer?.type === "resume" && <Resume />}
-      {layer?.type === "settings" && <Preferences store={session.store} link={session.link} />}
+      {layer?.type === "settings" && <Preferences store={session.store} link={session.link} raw={session.raw} />}
       {layer?.type === "detail" && chosen && <Detail key={chosen.id} r={chosen} />}
       {layer?.type === "edit" && layer.draft && <Editor original={layer.draft} />}
     </State.Provider>

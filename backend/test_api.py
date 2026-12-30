@@ -28,6 +28,42 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.put(self.pc,0,packet()).json()["revision"],1)
         self.assertLessEqual(pool.get_stats()["pool_size"],pool.max_size)
 
+    def test_devices_and_account(self):
+        phone=self.login(self.user)
+        def devices(headers):
+            return self.api.get("/v1/sessions",headers=headers).json()["items"]
+        items=devices(self.pc)
+        self.assertEqual(len(items),2)
+        self.assertNotIn("digest",str(items))
+        self.assertTrue(self.api.get("/v1/plans",headers=self.pc).json()["securityNotice"])
+        other=dict(self.user,name=uuid4().hex)
+        self.api.post("/v1/accounts",json=other).raise_for_status()
+        outsider=self.login(other)
+        path="/v1/sessions/"+next(d["id"] for d in items if not d["current"])
+        self.assertEqual(self.api.delete(path,headers=outsider).status_code,404)
+        self.assertEqual(self.api.delete(path,headers=self.pc).status_code,204)
+        self.assertEqual(self.api.get("/v1/plans",headers=phone).status_code,401)
+        self.put(self.pc,0,packet()).raise_for_status()
+        data=self.api.get("/v1/account/export",headers=self.pc).json()
+        self.assertEqual(len(data["records"]),1)
+        self.assertNotIn("password",str(data))
+        self.assertEqual(self.api.get("/v1/account/export",headers=outsider).json()["records"],[])
+        new=uuid4().hex
+        self.assertEqual(self.api.post("/v1/account/password",headers=self.pc,json={
+            "password":self.user["password"],"new_password":new}).status_code,204)
+        self.assertEqual(self.api.get("/v1/plans",headers=self.pc).status_code,401)
+        self.assertEqual(self.api.post("/v1/sessions",json=self.user).status_code,401)
+        current=self.login(dict(self.user,password=new))
+        def erase(password,confirm):
+            return self.api.request("DELETE","/v1/account",headers=current,json=dict(password=password,confirm=confirm))
+        self.assertEqual(erase(new,"cancel").status_code,422)
+        self.assertEqual(erase(uuid4().hex,"注销同步账号").status_code,401)
+        self.assertEqual(len(self.changes(current)),1)
+        self.assertEqual(erase(new,"注销同步账号").status_code,204)
+        self.assertEqual(self.api.get("/v1/plans",headers=current).status_code,401)
+        self.assertEqual(self.api.post("/v1/sessions",json=dict(self.user,password=new)).status_code,401)
+        self.assertEqual(len(devices(outsider)),1)
+
     def test_restart_during_write(self):
         # 保持业务写事务打开，同版本重启不应再锁业务表。
         with self.api.app.state.pool.connection() as db:

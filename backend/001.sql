@@ -25,6 +25,10 @@ CREATE TABLE IF NOT EXISTS zx_sessions (
     expires_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS zx_session_expiry ON zx_sessions(expires_at);
+ALTER TABLE zx_sessions ADD COLUMN IF NOT EXISTS public_id uuid DEFAULT gen_random_uuid();
+ALTER TABLE zx_sessions ADD COLUMN IF NOT EXISTS device text DEFAULT '未知设备';
+ALTER TABLE zx_sessions ADD COLUMN IF NOT EXISTS security_notice boolean DEFAULT false;
+CREATE UNIQUE INDEX IF NOT EXISTS zx_public_session ON zx_sessions(public_id);
 CREATE TABLE IF NOT EXISTS zx_plans (
     account_id uuid NOT NULL REFERENCES zx_accounts ON DELETE CASCADE,
     plan_id uuid NOT NULL,

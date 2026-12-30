@@ -64,6 +64,16 @@ class Credentials(BaseModel):
         return self
 
 
+class PasswordChange(BaseModel):
+    password: SecretStr = Field(max_length=128)
+    new_password: SecretStr = Field(min_length=10,max_length=128)
+
+
+class Removal(BaseModel):
+    password: SecretStr = Field(max_length=128)
+    confirm: Literal["注销同步账号"]
+
+
 class Parcel(BaseModel):
     model_config = ConfigDict(extra="forbid")
     format: Literal["ZX-1"]
@@ -128,7 +138,7 @@ def create_app(url=None, sender=None):
         pool=getattr(app.state,"pool",None)
         return pool.connection() if pool is not None else psycopg.connect(url)
 
-    app = FastAPI(title="知行", version="2.1.3",lifespan=lifespan,
+    app = FastAPI(title="知行", version="2.1.4",lifespan=lifespan,
                   openapi_url=None if production=="production" else "/openapi.json")
 
     @app.exception_handler(PoolTimeout)
@@ -196,10 +206,10 @@ def create_app(url=None, sender=None):
             raise HTTPException(401, "请登录")
         key = digest(authorization[7:])
         with connection() as db:
-            row = db.execute("SELECT account_id FROM zx_sessions WHERE digest=%s AND expires_at>now()", (key,)).fetchone()
+            row = db.execute("SELECT account_id,security_notice FROM zx_sessions WHERE digest=%s AND expires_at>now()", (key,)).fetchone()
         if not row:
             raise HTTPException(401, "登录已失效")
-        return row[0], key
+        return row[0], key, row[1]
 
     @app.get("/health")
     def health():
@@ -281,15 +291,35 @@ def create_app(url=None, sender=None):
             if not row:
                 raise HTTPException(401,"账号或密码错误")
             token = secrets.token_urlsafe(32)
-            db.execute("DELETE FROM zx_attempts WHERE subject=%s",(digest("account:"+data.name),))
+            attempts=db.execute("DELETE FROM zx_attempts WHERE subject=%s RETURNING attempts",
+                                (digest("account:"+data.name),)).fetchone()
             db.execute("DELETE FROM zx_sessions WHERE expires_at<=now()")
-            db.execute("INSERT INTO zx_sessions VALUES (%s,%s,now()+interval '12 hours')",(digest(token),row[0]))
-        return {"token":token, "key_check":row[2], "owner":row[0].hex, "generation":row[3], "extended":True}
+            active=db.execute("UPDATE zx_sessions SET security_notice=true WHERE account_id=%s",(row[0],)).rowcount
+            ua=request.headers.get("user-agent","")
+            device=next((s for s in ("Android","iPhone","iPad","Windows","Macintosh","Linux") if s in ua),"未知设备")
+            notice=bool(active or (attempts and attempts[0]>1))
+            db.execute("""INSERT INTO zx_sessions(digest,account_id,expires_at,device,security_notice)
+                VALUES (%s,%s,now()+interval '12 hours',%s,%s)""",(digest(token),row[0],device,notice))
+        return {"token":token, "key_check":row[2], "owner":row[0].hex, "generation":row[3], "extended":True,
+                "securityNotice":notice}
+
+    @app.get("/v1/sessions")
+    def devices(auth=Depends(session)):
+        with connection() as db:
+            rows=db.execute("""SELECT public_id,device,expires_at-interval '12 hours',digest=%s
+                FROM zx_sessions WHERE account_id=%s AND expires_at>now() ORDER BY expires_at DESC""",
+                (auth[1],auth[0])).fetchall()
+        return {"items":[dict(id=i.hex,device=d,started=at,current=current) for i,d,at,current in rows]}
+
+    @app.post("/v1/sessions/ack",status_code=204)
+    def acknowledge(auth=Depends(session)):
+        with connection() as db:
+            db.execute("UPDATE zx_sessions SET security_notice=false WHERE digest=%s",(auth[1],))
 
     @app.delete("/v1/sessions/others", status_code=204)
     def revoke(auth=Depends(session)):
         with connection() as db:
-            db.execute("DELETE FROM zx_sessions WHERE account_id=%s AND digest<>%s",auth)
+            db.execute("DELETE FROM zx_sessions WHERE account_id=%s AND digest<>%s",auth[:2])
         return Response(status_code=204)
 
     @app.get("/v1/trash")
@@ -307,13 +337,65 @@ def create_app(url=None, sender=None):
             db.execute("DELETE FROM zx_sessions WHERE digest=%s",(auth[1],))
         return Response(status_code=204)
 
+    @app.delete("/v1/sessions/{session_id}",status_code=204)
+    def revoke_one(session_id: UUID,auth=Depends(session)):
+        with connection() as db:
+            if not db.execute("""DELETE FROM zx_sessions WHERE public_id=%s
+                AND account_id=%s AND digest<>%s""",(session_id,*auth[:2])).rowcount:
+                raise HTTPException(404,"会话不存在或为当前登录")
+
+    def verify_owner(db,auth,password):
+        row=db.execute("""SELECT name,password_hash FROM zx_accounts WHERE id=%s
+            AND EXISTS(SELECT 1 FROM zx_sessions WHERE digest=%s AND account_id=%s AND expires_at>now())
+            FOR UPDATE""",(auth[0],auth[1],auth[0])).fetchone()
+        if not row:
+            raise HTTPException(401,"请重新登录")
+        try:
+            hasher.verify(row[1],password.get_secret_value())
+        except VerifyMismatchError:
+            raise HTTPException(401,"登录密码错误") from None
+        db.execute("DELETE FROM zx_mail WHERE recipient=%s",(digest(row[0]),))
+
+    @app.post("/v1/account/password",status_code=204)
+    def change_password(data: PasswordChange,auth=Depends(session)):
+        limit("security:"+auth[0].hex,5)
+        new=data.new_password.get_secret_value()
+        if not new.strip() or new==data.password.get_secret_value():
+            raise HTTPException(422,"需要不同的新密码")
+        with connection() as db:
+            verify_owner(db,auth,data.password)
+            db.execute("UPDATE zx_accounts SET password_hash=%s WHERE id=%s",(hasher.hash(new),auth[0]))
+            db.execute("DELETE FROM zx_sessions WHERE account_id=%s",(auth[0],))
+
+    @app.delete("/v1/account",status_code=204)
+    def remove_account(data: Removal,auth=Depends(session)):
+        limit("security:"+auth[0].hex,5)
+        with connection() as db:
+            verify_owner(db,auth,data.password)
+            db.execute("DELETE FROM zx_accounts WHERE id=%s",(auth[0],))
+
+    @app.get("/v1/account/export")
+    def export_account(auth=Depends(session)):
+        limit("export:"+auth[0].hex,3)
+        with connection() as db:
+            db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            account=db.execute("SELECT name,verified_email FROM zx_accounts WHERE id=%s",(auth[0],)).fetchone()
+            if not account:
+                raise HTTPException(401,"请重新登录")
+            rows=db.execute("""SELECT plan_id,revision,coalesce(extended,false),payload IS NULL,
+                coalesce(payload,discarded) FROM zx_plans WHERE account_id=%s AND
+                (payload IS NOT NULL OR (discarded IS NOT NULL AND updated_at>now()-interval '30 days'))
+                ORDER BY revision""",(auth[0],)).fetchall()
+        return dict(name=account[0],verified=bool(account[1]),records=[
+            dict(id=i.hex,revision=v,extended=e,deleted=d,payload=p) for i,v,e,d,p in rows])
+
     @app.get("/v1/plans")
     def changes(after: int = Query(0, ge=0, le=2**53-1), extended: bool = False, auth=Depends(session)):
         with connection() as db:
             rows = db.execute("""SELECT plan_id,revision,payload FROM zx_plans
                 WHERE account_id=%s AND revision>%s AND coalesce(extended,false)=%s
                 ORDER BY revision LIMIT 50""",(auth[0],after,extended)).fetchall()
-        return {"items":[{"id":i.hex,"revision":v,"payload":p} for i,v,p in rows]}
+        return {"items":[{"id":i.hex,"revision":v,"payload":p} for i,v,p in rows],"securityNotice":auth[2]}
 
     @app.put("/v1/plans/{plan_id}")
     def put(plan_id: UUID, change: Change, extended: bool = False, auth=Depends(session)):

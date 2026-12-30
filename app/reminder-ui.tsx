@@ -66,6 +66,17 @@ export function DailyAlert({blocked}:{blocked:boolean}) {
   },[])
   const [owner, identify] = useState("")
   useEffect(()=>{
+    if(!owner)return
+    function clear(){
+      clearTimeout(timers.get(owner))
+      timers.delete(owner)
+      try { localStorage.removeItem("zx.daily."+owner) } catch { /* 浏览器禁止存储 */ }
+      if(window.zxNotify) void window.zxNotify.update(owner,[]).catch(()=>alert("请检查系统中是否仍有待发送的提醒。"))
+    }
+    window.addEventListener("zx-clear-reminders",clear)
+    return ()=>window.removeEventListener("zx-clear-reminders",clear)
+  },[owner])
+  useEffect(()=>{
     let active = true
     crypto.subtle.digest("SHA-256",new TextEncoder().encode("zx-reminder:"+fileLabel)).then(bytes=>{
       if (active) identify(Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join(""))

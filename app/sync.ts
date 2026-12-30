@@ -5,7 +5,7 @@ import { derive, seal, unlock, type Key, type Parcel } from "./vault.ts"
 
 type Cursor = { cursor:number; rows: Record<string,{revision:number; hash:string; id:string}> }
 export type Index = Cursor & { owner:string; generation?:string; full?:boolean; extra?:Cursor }
-export type Link = {token:string; owner:string; key:Key; extended:boolean}
+export type Link = {token:string; owner:string; key:Key; extended:boolean;securityNotice?:boolean}
 type RecordChange = {id:string; revision:number; payload:Parcel|null; extended?:boolean}
 export type Conflict = {id:string; revision:number; local?:Item; remote?:Item}
 export type Choice = {conflict:Conflict; keep:"local"|"remote"}
@@ -44,12 +44,12 @@ export async function connect(name:string,password:string,secret:string,offline:
     if(!cache) throw Error("此浏览器尚无离线副本，请先联网登录。")
     return {store,raw,...cache}
   }
-  const {token,owner,key_check,generation,extended}=await api("sessions","",{name,password})
+  const {token,owner,key_check,generation,extended,securityNotice}=await api("sessions","",{name,password})
   try {
     if(!key_check) throw Error("旧版后端测试账号没有同步口令，请另注册测试账号。")
     const opened=await unlock(JSON.stringify(key_check),secret).catch(()=>{throw Error("同步口令不正确。")})
     if(opened.data!==marker) throw Error("同步口令验证失败。")
-    const link={token,owner,key:opened.key,extended:extended===true}
+    const link={token,owner,key:opened.key,extended:extended===true,securityNotice}
     if(cache) {
       if(source) throw Error("已有离线副本，不可重复迁入。")
       if(cache.book.sync?.owner!==owner) throw Error("账号绑定不匹配，已停止同步。")
@@ -107,6 +107,28 @@ async function decodePlan(link:Link,id:string,payload:Parcel,extended=false) {
   return row
 }
 
+export type Device={id:string;device:string;started:string;current:boolean}
+export async function devices(link:Link):Promise<Device[]> {
+  return (await api("sessions",link.token,undefined,"GET")).items
+}
+export const revokeDevice=(link:Link,id:string)=>api("sessions/"+id,link.token,undefined,"DELETE")
+export const acknowledge=(link:Link)=>api("sessions/ack",link.token,{})
+export const changePassword=(link:Link,password:string,new_password:string)=>
+  api("account/password",link.token,{password,new_password})
+export const removeAccount=(link:Link,password:string,confirm:string)=>
+  api("account",link.token,{password,confirm},"DELETE")
+
+export async function personalData(link:Link,book:Book) {
+  const data=await api("account/export",link.token)
+  const records=[]
+  for (const record of data.records) {
+    const row=await decodePlan(link,record.id,record.payload,record.extended)
+    records.push({row,deleted:record.deleted,revision:record.revision})
+  }
+  return {name:data.name,verified:data.verified,local:{...book,sync:undefined},records,
+    sessions:await devices(link)}
+}
+
 export async function trash(link:Link,full=false) {
   const {items}:{items:RecordChange[]}=await api(full?"trash?extended=true":"trash",link.token)
   return Promise.all(items.map(async change=>({
@@ -154,7 +176,9 @@ async function syncChannel(book:Book,link:Link,extended:boolean,stopped:()=>bool
   let changed=false
   for(;;) {
     if(stopped()) throw Error("同步已暂停。")
-    const {items}:{items:RecordChange[]}=await api("plans?after="+state.cursor+(extended?"&extended=true":""),link.token)
+    const {items,securityNotice}:{items:RecordChange[];securityNotice?:boolean}=await api("plans?after="+state.cursor+(extended?"&extended=true":""),link.token)
+    if (securityNotice && !stopped() && typeof window!=="undefined")
+      window.dispatchEvent(new Event("zx-security"))
     for(const {id,revision,payload} of items) {
       if(!/^[a-f0-9]{32}$/.test(id) || !Number.isSafeInteger(revision) || revision<=state.cursor) throw Error("同步序号异常。")
       state.cursor=revision
