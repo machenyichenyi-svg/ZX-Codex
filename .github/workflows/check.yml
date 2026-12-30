@@ -42,6 +42,10 @@ jobs:
           chmod 644 "$ZX_SECRET_DIR/db_password" "$ZX_SECRET_DIR/admin_password"
           trap 'docker compose down -v' EXIT
           docker compose up --build --wait --wait-timeout 240
+          api_image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q api)")
+          backup_image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q backup)")
+          test -n "$api_image" && test "$api_image" = "$backup_image"
+          docker compose exec -T api python -c "import os, pathlib, shutil; assert os.getuid() == 10001 and not shutil.which('node') and pathlib.Path('知行.html').stat().st_size > 0"
           curl -fsS http://127.0.0.1:8761/health
           node backend/sync-check.mjs
           docker compose run --rm --no-deps backup snapshot

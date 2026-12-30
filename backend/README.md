@@ -1,4 +1,10 @@
-# 知行 v2.2.0 · 本机、局域网与容器测试
+# 知行 v2.2.1 · 本机、局域网与容器测试
+
+## 镜像构建与排查
+
+使用 Docker BuildKit。首次构建需要访问 Docker Hub、npm 和 PyPI。Node 24 阶段从锁文件安装、检查类型并生成网页；Python 阶段只带入网页和运行所需文件。后续构建可复用本机依赖下载缓存，不能保证离线构建。
+
+API 和备份服务共用同一项目的 API 镜像，备份服务不单独拉取。仅构建时用 `docker compose build api`，不要只构建 backup。确认项目名和数据卷不变；不同环境使用不同项目名。已配置环境变量后，运行 `docker compose images` 对照 api 和 backup 的 IMAGE ID，二者应相同。若拉取超时，先检查 Docker Desktop 网络，再分别重试 `docker pull node:24-bookworm-slim` 和 `docker pull python:3.12-slim`，无需清空数据卷。
 
 ## 升级与验收
 

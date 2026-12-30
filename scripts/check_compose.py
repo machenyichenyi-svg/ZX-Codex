@@ -9,8 +9,16 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def verify_images(services):
+    api,backup=services["api"],services["backup"]
+    if (not api.get("build") or not api.get("image") or api["image"]!=backup.get("image")
+            or backup.get("build") or backup.get("pull_policy")!="never"):
+        raise ValueError("备份服务必须复用本项目构建的 API 镜像")
+
+
 def verify(model, production, https=False):
     services = model["services"]
+    verify_images(services)
     expected = {"db":{"admin_password","db_password"}, "backup":{"backup_key","db_password"},
                 "api":{"db_password","smtp_password"} if production else {"db_password"}}
     if https:

@@ -19,6 +19,8 @@ services:
       retries: 10
   api:
     build: .
+    image: ${COMPOSE_PROJECT_NAME}-api
+    pull_policy: build
     restart: unless-stopped
     ports: ["127.0.0.1:8761:8761"]
     depends_on:
@@ -37,7 +39,8 @@ services:
       timeout: 5s
       retries: 3
   backup:
-    build: .
+    image: ${COMPOSE_PROJECT_NAME}-api
+    pull_policy: never
     command: ["backup"]
     restart: unless-stopped
     depends_on:

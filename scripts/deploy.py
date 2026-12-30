@@ -22,7 +22,7 @@ def probe(base):
     client=build_opener(ProxyHandler({}),NoRedirect())
     for path,status,expected in (
         ("/live",200,{"status":"ok"}),("/health",200,{"status":"ok"}),
-        ("/version",200,{"version":"2.2.0"}),
+        ("/version",200,{"version":"2.2.1"}),
         ("/",200,b'<meta name="zx-sync" content="cloud">'),
         ("/v1/plans",401,None),("/docs",404,None)):
         try:
@@ -40,7 +40,7 @@ def probe(base):
 
 
 def rollout(compose):
-    compose("build","api","backup")
+    compose("build","api")
     compose("up","--no-recreate","-d","--wait","--wait-timeout","120","db")
     compose("run","--rm","--no-deps","backup","snapshot")
     compose("up","--no-build","--no-deps","-d","--wait","--wait-timeout","180","api")

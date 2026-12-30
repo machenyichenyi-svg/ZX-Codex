@@ -14,9 +14,18 @@ from api import create_app, migrate
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from deploy import probe, rollout
+from check_compose import verify_images
 
 
 class DeploymentTest(unittest.TestCase):
+    def test_shared_image(self):
+        services={"api":{"image":"sample-api","build":{"context":"."}},
+                  "backup":{"image":"sample-api","pull_policy":"never"}}
+        verify_images(services)
+        for change in ({"image":"stale"},{"pull_policy":"always"},{"build":{"context":"."}}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                verify_images({**services,"backup":{**services["backup"],**change}})
+
     def test_snapshot_failure_blocks_replacement(self):
         calls=[]
         def compose(*args):
@@ -26,6 +35,7 @@ class DeploymentTest(unittest.TestCase):
         with self.assertRaises(OSError):
             rollout(compose)
         self.assertEqual([args[0] for args in calls],["build","up","run"])
+        self.assertEqual(calls[0],("build","api"))
         self.assertIn("--no-recreate",calls[1])
         self.assertEqual(calls[1][-1],"db")
 
