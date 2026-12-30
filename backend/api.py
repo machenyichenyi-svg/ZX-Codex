@@ -3,6 +3,8 @@ import base64
 import hashlib
 import os
 import secrets
+import re
+from mailer import configured_sender
 import unicodedata
 from pathlib import Path
 from typing import Literal
@@ -56,7 +58,17 @@ class Parcel(BaseModel):
         return self
 
 
+class MailRequest(BaseModel):
+    name: str = Field(max_length=48)
+    purpose: Literal["register","reset"]
+
+
+class Reset(Credentials):
+    code: SecretStr = Field(max_length=64)
+
+
 class Registration(Credentials):
+    code: SecretStr | None = Field(default=None,max_length=64)
     key_check: Parcel | None = None
 
 
@@ -70,9 +82,16 @@ def digest(token):
     return hashlib.sha256(token.encode()).digest()
 
 
-def create_app(url=None):
+def create_app(url=None, sender=None):
     url = url or os.environ["ZX_DATABASE_URL"]
-    app = FastAPI(title="知行 · 本地同步实验", version="2.0.0")
+    sender = sender or configured_sender()
+    production = os.getenv("ZX_ENV","development")
+    if production not in ("development","production"):
+        raise ValueError("ZX_ENV 配置错误")
+    if production=="production" and not sender:
+        raise ValueError("生产环境需要邮件服务")
+    app = FastAPI(title="知行", version="2.1.0",
+                  openapi_url=None if production=="production" else "/openapi.json")
 
     @app.get("/notify.js", include_in_schema=False)
     def notification_worker():
@@ -109,6 +128,8 @@ def create_app(url=None):
         html=html.replace("connect-src 'self'", "connect-src 'self'; worker-src 'self'; manifest-src 'self'", 1)
         html=html.replace("img-src data:", "img-src data: 'self'", 1).replace("</head>",
             '<link rel="manifest" href="/app.webmanifest"><link rel="apple-touch-icon" href="/icon.png"></head>',1)
+        if sender:
+            html=html.replace("<head>",'<head><meta name="zx-mail" content="enabled">',1)
         role=getattr(app.state,"lan_role","local")
         return HTMLResponse(html.replace("<head>", f'<head><meta name="zx-sync" content="{role}">', 1),
                             headers={"X-Frame-Options":"DENY"})
@@ -142,14 +163,64 @@ def create_app(url=None):
             db.execute("SELECT 1 FROM zx_plans LIMIT 0")
         return {"status":"ok"}
 
+    @app.get("/live")
+    def live():
+        return {"status":"ok"}
+
+    def consume(db, data, purpose):
+        if not sender or not data.code or not db.execute(
+            """DELETE FROM zx_mail WHERE recipient=%s AND purpose=%s
+               AND proof=%s AND expires_at>now() RETURNING 1""",
+            (digest(data.name),purpose,digest(data.code.get_secret_value()))).fetchone():
+            raise HTTPException(422,"验证码无效或已过期")
+
+    @app.post("/v1/mail",status_code=202)
+    def send_code(data: MailRequest, request: Request):
+        if not sender:
+            raise HTTPException(503,"邮件未启用")
+        name = unicodedata.normalize("NFKC",data.name.strip()).lower()
+        if len(name)>48 or not re.fullmatch(r"[a-z0-9_][a-z0-9_.-]*@[a-z0-9-]+(?:[.][a-z0-9-]+)+",name):
+            raise HTTPException(422,"邮箱格式错误")
+        limit("mail-ip:"+request.client.host,10)
+        limit("mail:"+name,2)
+        code=secrets.token_hex(12)
+        with psycopg.connect(url) as db:
+            db.execute("DELETE FROM zx_mail WHERE expires_at<=now()")
+            row=db.execute("SELECT verified_email FROM zx_accounts WHERE name=%s",(name,)).fetchone()
+            if (data.purpose=="reset" and not (row and row[0])) or (data.purpose=="register" and row):
+                return {}
+            db.execute("""INSERT INTO zx_mail VALUES (%s,%s,%s,now()+interval '10 minutes')
+                ON CONFLICT(recipient,purpose) DO UPDATE SET proof=excluded.proof,
+                expires_at=excluded.expires_at""",(digest(name),data.purpose,digest(code)))
+            try:
+                sender(name,code)
+            except Exception:
+                raise HTTPException(503,"邮件发送失败") from None
+        return {}
+
+    @app.post("/v1/reset",status_code=204)
+    def reset(data: Reset,request: Request):
+        limit("reset:"+request.client.host,10)
+        with psycopg.connect(url) as db:
+            consume(db,data,"reset")
+            row=db.execute("""UPDATE zx_accounts SET password_hash=%s
+                WHERE name=%s AND verified_email IS TRUE RETURNING id""",
+                (hasher.hash(data.password.get_secret_value()),data.name)).fetchone()
+            if not row:
+                raise HTTPException(422,"账号未验证")
+            db.execute("DELETE FROM zx_sessions WHERE account_id=%s",row)
+            db.execute("DELETE FROM zx_attempts WHERE subject=%s",(digest("account:"+data.name),))
+
     @app.post("/v1/accounts", status_code=201)
     def register(data: Registration, request: Request):
         limit("register:"+request.client.host, 20)
-        hashed = hasher.hash(data.password.get_secret_value())
         with psycopg.connect(url) as db:
+            if sender:
+                consume(db,data,"register")
+            hashed = hasher.hash(data.password.get_secret_value())
             check = Jsonb(data.key_check.model_dump()) if data.key_check else None
-            if not db.execute("INSERT INTO zx_accounts(id,name,password_hash,key_check) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
-                              (uuid4(),data.name,hashed,check)).rowcount:
+            if not db.execute("INSERT INTO zx_accounts(id,name,password_hash,key_check,verified_email) VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                              (uuid4(),data.name,hashed,check,bool(sender))).rowcount:
                 raise HTTPException(409,"账号已存在")
         return {"name":data.name}
 
@@ -158,7 +229,7 @@ def create_app(url=None):
         limit("login:"+request.client.host, 60)
         limit("account:"+data.name, 5)
         with psycopg.connect(url) as db:
-            row = db.execute("SELECT id,password_hash,key_check,generation FROM zx_accounts WHERE name=%s",(data.name,)).fetchone()
+            row = db.execute("SELECT id,password_hash,key_check,generation FROM zx_accounts WHERE name=%s FOR UPDATE",(data.name,)).fetchone()
             try:
                 hasher.verify(row[1] if row else dummy, data.password.get_secret_value())
             except VerifyMismatchError:

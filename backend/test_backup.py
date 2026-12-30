@@ -10,6 +10,7 @@ from psycopg.conninfo import make_conninfo
 
 from api import migrate
 from backup import backup, restore
+from maintenance import cycle
 
 
 class BackupTest(unittest.TestCase):
@@ -32,7 +33,12 @@ class BackupTest(unittest.TestCase):
         key = Fernet.generate_key()
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"fixture.zxb"
+            self.assertTrue(cycle(a,Path(tmp),key).is_file())
+            self.assertFalse(list(Path(tmp).glob("*.partial")))
             backup(a,path,key)
+            restore(a,path,key,rehearsal=True)
+            with psycopg.connect(a) as db:
+                self.assertIsNone(db.execute("SELECT generation FROM zx_accounts").fetchone()[0])
             self.assertNotIn(b"synthetic",path.read_bytes())
             with self.assertRaises(FileExistsError):
                 backup(a,path,key)

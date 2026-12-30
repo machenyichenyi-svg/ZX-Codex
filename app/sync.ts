@@ -16,7 +16,9 @@ async function api(path:string, token="", body?:unknown, method=body?"POST":"GET
   const res = await fetch("/v1/"+path,{method,redirect:"error",signal:AbortSignal.timeout(8000),
     headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},
     body:body ? JSON.stringify(body) : undefined})
-  if (!res.ok) throw Error(res.status===401 ? "账号或密码错误，或登录已过期。" :
+  if (!res.ok) throw Error(res.status===422 && path==="mail" ? "请输入有效的邮箱地址（最多 48 个字符）。" :
+    res.status===422 && (path==="reset" || path==="accounts") ? "请检查账号、密码长度和邮箱验证码是否有效。" :
+    res.status===401 ? "账号或密码错误，或登录已过期。" :
     res.status===403 ? "配对已失效，请保存本机修改，刷新页面重新配对。" :
     res.status===429 ? "操作过于频繁，请一分钟后重试。" :
     res.status===409 ? (path==="accounts"?"账号已注册。":"计划已更新，请重新同步。") :
@@ -24,10 +26,12 @@ async function api(path:string, token="", body?:unknown, method=body?"POST":"GET
   if(res.status!==204) return res.json()
 }
 
-export async function signUp(name:string,password:string,secret:string) {
+export const sendCode=(name:string,purpose:"reset"|"register")=>api("mail","",{name:nameOf(name),purpose})
+export const resetPassword=(name:string,password:string,code:string)=>api("reset","",{name:nameOf(name),password,code})
+export async function signUp(name:string,password:string,secret:string,code?:string) {
   if(secret.trim().length<10 || secret===password) throw Error("同步口令至少 10 位，不能与登录密码相同。")
   const key_check = JSON.parse(await seal(marker,await derive(secret)))
-  await api("accounts","",{name:nameOf(name),password,key_check})
+  await api("accounts","",{name:nameOf(name),password,key_check,code})
 }
 export const logout = (link:Link)=>api("sessions/current",link.token,undefined,"DELETE").catch(()=>{})
 

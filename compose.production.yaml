@@ -1,0 +1,10 @@
+services:
+  api:
+    environment:
+      ZX_ENV: production
+      ZX_SMTP_HOST: ${ZX_SMTP_HOST:?set mail host}
+      ZX_SMTP_USER: ${ZX_SMTP_USER:?set mail sender}
+    secrets: [smtp_password]
+secrets:
+  smtp_password:
+    file: ${ZX_SECRET_DIR:?set external secret directory}/smtp_password

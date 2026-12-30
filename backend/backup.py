@@ -28,19 +28,31 @@ def backup(url, target, key):
         raise ValueError("备份校验未通过")
 
 
-def restore(url, source, key):
+def restore(url, source, key, *, rehearsal=False):
     snapshot = json.loads(Fernet(key).decrypt(source.read_bytes()))
     if snapshot.get("format") != VERSION:
         raise ValueError("备份版本错误")
     with psycopg.connect(url) as db:
-        db.execute("LOCK TABLE zx_accounts,zx_plans,zx_sessions IN ACCESS EXCLUSIVE MODE")
+        if rehearsal:
+            # 同名临时表只在当前连接可见，禁止向业务表写入演练数据。
+            for table in TABLES:
+                db.execute(f"CREATE TEMP TABLE {table} (LIKE {table} INCLUDING ALL) ON COMMIT DROP")
+        else:
+            db.execute("LOCK TABLE zx_accounts,zx_plans,zx_sessions,zx_mail IN ACCESS EXCLUSIVE MODE")
         if db.execute("SELECT 1 FROM zx_accounts LIMIT 1").fetchone():
             raise ValueError("仅允许恢复到已初始化的空库")
         for table in TABLES:
             data = snapshot[table]
             if not isinstance(data,list):
                 raise ValueError("备份不完整")
-            db.execute(f"INSERT INTO {table} SELECT * FROM jsonb_populate_recordset(NULL::{table},%s)",(Jsonb(data),))
+            count=db.execute(f"INSERT INTO {table} SELECT * FROM jsonb_populate_recordset(NULL::{table},%s)",(Jsonb(data),)).rowcount
+            if count!=len(data):
+                raise ValueError("恢复数量不一致")
+        if db.execute("SELECT 1 FROM zx_plans p LEFT JOIN zx_accounts a ON p.account_id=a.id WHERE a.id IS NULL OR p.revision>a.revision LIMIT 1").fetchone():
+            raise ValueError("记录与账号不一致")
+        if rehearsal:
+            return
+        db.execute("DELETE FROM zx_mail")
         # 旧设备可能持有备份时间之后的同步游标，禁止直接覆盖恢复库。
         db.execute("UPDATE zx_accounts SET generation=gen_random_uuid()")
 

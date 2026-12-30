@@ -1,0 +1,65 @@
+name: zhixing
+x-db: &database
+  ZX_DATABASE_URL: postgresql://zhixing@db:5432/zhixing?connect_timeout=5
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: zhixing
+      POSTGRES_PASSWORD_FILE: /run/secrets/admin_password
+    secrets: [admin_password, db_password]
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ./backend/init-role.sh:/docker-entrypoint-initdb.d/10-role.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "zhixing"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  api:
+    build: .
+    restart: unless-stopped
+    ports: ["127.0.0.1:8761:8761"]
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      <<: *database
+      ZX_ENV: ${ZX_ENV:-development}
+      ZX_SMTP_HOST: ${ZX_SMTP_HOST:-}
+      ZX_SMTP_USER: ${ZX_SMTP_USER:-}
+      ZX_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+    secrets: [db_password]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8761/health',timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  backup:
+    build: .
+    command: ["backup"]
+    restart: unless-stopped
+    depends_on:
+      api: {condition: service_healthy}
+    environment:
+      <<: *database
+      ZX_BACKUP_KEY_FILE: /run/secrets/backup_key
+      ZX_BACKUP_DIR: /backups
+    secrets: [db_password, backup_key]
+    volumes:
+      - ${ZX_BACKUP_DIR:?set external backup directory}:/backups
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time,sys; sys.exit(time.time()-os.stat('/tmp/zx-verified').st_mtime>90000)"]
+      interval: 1m
+      start_period: 2m
+      timeout: 5s
+      retries: 2
+volumes:
+  data:
+secrets:
+  db_password:
+    file: ${ZX_SECRET_DIR:?set external secret directory}/db_password
+  admin_password:
+    file: ${ZX_SECRET_DIR:?set external secret directory}/admin_password
+  backup_key:
+    file: ${ZX_SECRET_DIR:?set external secret directory}/backup_key

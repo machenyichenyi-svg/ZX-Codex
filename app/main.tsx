@@ -5,7 +5,7 @@ import { APP_NAME, BRAND_COLOR, isPhoneApp } from "./config"
 import { browserStore, safeMessage, type Session } from "./storage"
 import { login, register } from "./accounts"
 import Journal from "./journal"
-import { connect, logout, signUp } from "./sync"
+import { connect, logout, signUp, sendCode, resetPassword } from "./sync"
 import { derive, seal, unlock } from "./vault"
 
 // 仅保留当前页面的一份加密口令；刷新、关闭或主动忘记后重新输入。
@@ -13,6 +13,7 @@ let quick: {name:string; raw:string} | undefined
 
 const role = document.querySelector<HTMLMetaElement>('meta[name="zx-sync"]')?.content
 const server = !!role
+const mailEnabled=!!document.querySelector('meta[name="zx-mail"]')
 
 const remembered = "zhixing.lastAccount"
 function lastAccount() {
@@ -58,7 +59,10 @@ function Secret({label,value,on,creating=false}:{label:string;value:string;on:(s
 
 function Gate({start}:{start:(s:Session)=>void}) {
   const [creating,setCreating]=useState(false)
+  const [resetting,resetMode]=useState(false)
+  const [code,setCode]=useState("")
   const [mode,modeTo]=useState(server?"sync":"local")
+  const mail=mailEnabled && mode==="sync"
   const [secret,secretTo]=useState("")
   const [copy,copyTo]=useState(false)
   const [full,setFull]=useState(false)
@@ -79,6 +83,8 @@ function Gate({start}:{start:(s:Session)=>void}) {
     browserStore.read().then(raw=>setLegacy(!!raw)).catch(()=>setError("本机存储不可用，请使用常规浏览器窗口。"))
   },[])
   function switchMode(create:boolean,from="empty"){
+    resetMode(false)
+    setCode("")
     setCreating(create)
     setSource(from)
     setError("")
@@ -91,6 +97,16 @@ function Gate({start}:{start:(s:Session)=>void}) {
     copyTo(false)
     setFull(false)
   }
+  async function requestCode(){
+    setError("")
+    setNotice("")
+    setBusy(true)
+    try {
+      await sendCode(name,resetting?"reset":"register")
+      setNotice("若邮箱符合条件，验证码将发至该邮箱，10 分钟有效。")
+    } catch(e) { setError(e instanceof Error && e.name==="Error"?e.message:"发送失败，请稍后重试。") }
+    finally { setBusy(false) }
+  }
   async function submit(e:FormEvent){
     e.preventDefault()
     if(busy)return
@@ -98,10 +114,17 @@ function Gate({start}:{start:(s:Session)=>void}) {
     setNotice("")
     setBusy(true)
     try {
-      if(creating){
+      if(resetting){
+        if(password!==repeat || password.length<10) throw Error("两次新密码须一致且至少 10 位。")
+        await resetPassword(name,password,code.trim())
+        quick=undefined
+        setTrust(false)
+        switchMode(false)
+        setNotice("已重置登录密码。请使用原同步口令重新登录。")
+      }else if(creating){
         if(password!==repeat)throw Error("两次密码不一致。")
         if(source==="file" && !file)throw Error("请选择加密备份。")
-        if(mode==="sync") await signUp(name,password,secret)
+        if(mode==="sync") await signUp(name,password,secret,mail?code.trim():undefined)
         else await register(name,password,source==="empty"?undefined:{password:old,file:source==="file"?file:undefined})
         switchMode(false)
         setNotice("注册成功，请输入新密码登录。")
@@ -135,16 +158,21 @@ function Gate({start}:{start:(s:Session)=>void}) {
               <option value="local">仅本机账号</option>
             </select>}
             <div className="auth-tabs">
-              <button type="button" aria-pressed={!creating} onClick={()=>creating&&switchMode(false)}>登录</button>
+              <button type="button" aria-pressed={!creating&&!resetting} onClick={()=>switchMode(false)}>登录</button>
               {mode!=="offline" && <button type="button" aria-pressed={creating} onClick={()=>!creating&&switchMode(true)}>注册</button>}
             </div>
             <div className="auth-field">
               <UserRound size={18}/>
-              <input required aria-label="账号" placeholder="账号" autoComplete="username"
-                value={name} onChange={e=>setName(e.target.value)} />
+              <input required aria-label="账号" placeholder={mail?(creating||resetting?"邮箱":"邮箱或原账号"):"账号"} autoComplete="username"
+                value={name} onChange={e=>{setName(e.target.value);setCode("")}} />
             </div>
-            {mode!=="offline" && <Secret label={creating?"设置密码（至少 10 位）":"密码"} value={password} on={setPassword} creating={creating}/>}
-            {mode!=="local" && <>
+            {mail && (creating||resetting) && <div className="auth-field">
+              <input required aria-label="邮箱验证码" placeholder="邮箱验证码" autoComplete="one-time-code" value={code} onChange={e=>setCode(e.target.value)}/>
+              <button type="button" style={{width:"auto",whiteSpace:"nowrap"}} disabled={!name.trim()} onClick={requestCode}>发送验证码</button>
+            </div>}
+            {mode!=="offline" && <Secret label={resetting?"新密码（至少 10 位）":creating?"设置密码（至少 10 位）":"密码"} value={password} on={setPassword} creating={creating||resetting}/>}
+            {mail && !creating && !resetting && <button type="button" className="more" onClick={()=>{switchMode(false);resetMode(true)}}>忘记登录密码？</button>}
+            {mode!=="local" && !resetting && <>
               {!shortcut && <Secret label="同步口令" value={secret} on={secretTo} creating={creating}/>}
               {creating && <small>另设至少 10 位同步口令，两端一致，不可找回。</small>}
               {!creating && mode==="sync" && <>
@@ -160,7 +188,7 @@ function Gate({start}:{start:(s:Session)=>void}) {
                   <Secret label="原备份密码" value={old} on={setOld}/></>}
               </>}
             </>}
-            {creating ? <>
+            {resetting ? <><Secret label="确认新密码" value={repeat} on={setRepeat} creating/><small>仅限已验证邮箱。重置会注销所有在线会话，不改变同步口令。</small></> : creating ? <>
               <Secret label="确认密码" value={repeat} on={setRepeat} creating/>
               {mode==="local" && <select aria-label="初始数据" value={source} onChange={e=>{setSource(e.target.value);setFile(undefined);setOld("");setError("")}}>
                 <option value="empty">从空白开始</option>
@@ -170,14 +198,14 @@ function Gate({start}:{start:(s:Session)=>void}) {
               {source==="file" && <input type="file" required aria-label="加密备份" accept=".json,application/json"
                 onChange={e=>setFile(e.target.files?.[0])}/>}
               {source!=="empty" && <Secret key={source} label={source==="file"?"原备份密码":"原档案密码"} value={old} on={setOld}/>}
-              <small>密码无法找回，请妥善保管并定期备份。</small>
+              <small>{mail?"邮箱只能重置登录密码，无法找回同步口令。":"密码无法找回，请妥善保管并定期备份。"}</small>
             </> : <div className="auth-options">
               <label><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/>记住账号</label>
               {mode==="local" && <button type="button" onClick={()=>switchMode(true,legacy?"legacy":"file")}>{legacy?"绑定本机旧档案":"用旧备份注册"}</button>}
             </div>}
             {notice && <small role="status">{notice}</small>}
             {error && <div role="alert" className="error">{error}</div>}
-            <button className="auth-submit" type="submit">{busy?"处理中…":creating?"注册账号":"登录"}<ArrowRight size={18}/></button>
+            <button className="auth-submit" type="submit">{busy?"处理中…":resetting?"重置登录密码":creating?"注册账号":"登录"}<ArrowRight size={18}/></button>
           </fieldset>
         </form>
         {role==="desktop" && <a className="more" href="/devices" target="_blank" rel="noopener">连接手机 · 设备配对</a>}

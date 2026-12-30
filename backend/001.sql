@@ -6,6 +6,14 @@ CREATE TABLE IF NOT EXISTS zx_accounts (
 );
 ALTER TABLE zx_accounts ADD COLUMN IF NOT EXISTS key_check jsonb;
 ALTER TABLE zx_accounts ADD COLUMN IF NOT EXISTS generation uuid;
+ALTER TABLE zx_accounts ADD COLUMN IF NOT EXISTS verified_email boolean;
+CREATE TABLE IF NOT EXISTS zx_mail (
+    recipient bytea NOT NULL,
+    purpose text NOT NULL,
+    proof bytea NOT NULL,
+    expires_at timestamptz NOT NULL,
+    PRIMARY KEY(recipient,purpose)
+);
 CREATE TABLE IF NOT EXISTS zx_attempts (
     subject bytea PRIMARY KEY,
     attempts integer NOT NULL,
