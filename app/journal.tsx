@@ -6,7 +6,7 @@ import { useState, useRef, useEffect, useCallback } from "react"
 import { TrainingWeek } from "./training-ui"
 import {
   LayoutDashboard,
-  Bell,
+  MessagesSquare,
   PanelLeft,
   History,
   Search,
@@ -33,6 +33,8 @@ import { Quick as QuickChat, QuickButton } from "./quick"
 import { FocusSettings } from "./focus"
 import { Coach, Habits, Retry } from "./coach-ui"
 import { Growth } from "./growth"
+import { Assistant, Experiment, MemoryForm } from "./assistant-ui"
+import { isMemory, isTrial } from "./assistant"
 import { type Session, persist, safeMessage } from "./storage"
 import { APP_NAME, LOCK_MINUTES, isPhoneApp } from "./config"
 import { AchievementEditor } from "./progress-ui"
@@ -277,7 +279,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
     location.hash = p
     window.scrollTo(0, 0)
   }
-  const edit = (v: Item) => pop({ type: "edit", draft: v })
+  const edit = (v: Item) => isTrial(v)?pop({type:"trial",id:v.id}):pop({ type: "edit", draft: v })
   const add = (kind: Kind, init: Field = {}, day = now) => edit(draft(kind, day, init))
   const view = (r: Item) => pop({ type: "detail", id: r.id })
   const mask = () => hidden(!hide)
@@ -481,11 +483,12 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
             )}
           </div>
         </main>
+        <button className="assistant-launch primary" onClick={()=>pop({type:"assistant"})}><MessagesSquare size={18}/>问知行</button>
         <div className="phone-dock" role="navigation" aria-label="常用功能">
           <button aria-current={page==="home"?"page":undefined} onClick={()=>go("home")}><LayoutDashboard/>首页</button>
           <button aria-current={page==="goal"?"page":undefined} onClick={()=>go("goal")}><Target/>计划</button>
           <QuickButton/>
-          <button onClick={()=>pop({type:"daily"})}><Bell/>今日回顾</button>
+          <button onClick={()=>pop({type:"assistant"})}><MessagesSquare/>问知行</button>
           <button onClick={()=>show(true)}><Menu/>更多</button>
         </div>
         {notice && (
@@ -502,8 +505,10 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
       {layer?.type === "coach" && <Coach initial={layer.day||now} onScheduled={layer.onScheduled}/>}
       {layer?.type === "retry" && <Retry onScheduled={layer.onScheduled}/>}
       {layer?.type === "growth" && <Growth/>}
+      {layer?.type === "assistant" && <Assistant/>}
+      {layer?.type === "trial" && <Experiment initial={layer.id}/>}
       {layer?.type === "habits" && <Habits/>}
-      {(layer?.type === "quick" || layer?.type === "voice") && <QuickChat voice={layer.type==="voice"} day={layer.day} token={session.link?.token}/>}
+      {(layer?.type === "quick" || layer?.type === "voice") && <QuickChat voice={layer.type==="voice"} day={layer.day} token={session.link?.token} initial={layer.text}/>}
       {layer?.type === "training" && chosen && <TrainingWeek goal={chosen} />}
       {layer?.type === "create" && <Quick day={layer.day} />}
       {layer?.type === "search" && <Find />}
@@ -512,7 +517,8 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
       {layer?.type === "resume" && <Resume />}
       {layer?.type === "settings" && <Preferences store={session.store} link={session.link} raw={session.raw} />}
       {layer?.type === "detail" && chosen && <Detail key={chosen.id} r={chosen} />}
-      {layer?.type === "edit" && layer.draft && <Editor original={layer.draft} />}
+      {layer?.type === "edit" && layer.draft && (isMemory(layer.draft)
+        ? <MemoryForm original={layer.draft}/> : <Editor original={layer.draft} />)}
     </State.Provider>
   )
 }

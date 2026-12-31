@@ -617,7 +617,9 @@ export function Detail({ r }: { r: Item }) {
             {r.text &&
               (r.kind === "review" ? (
                 <div className="point">
-                  <small>{r.template === "achievement" ? "我亲自做了什么" : "完成情况"}</small>
+                  <small>{r.template === "achievement" ? "我亲自做了什么" :
+                    r.template==="lifeDecision" ? "决策原因" : r.template==="lifeEvent" ? "经历详情" :
+                    r.template==="sleepTrial" ? "实验内容" : "完成情况"}</small>
                   <p className="prose">{r.text}</p>
                 </div>
               ) : (
@@ -630,7 +632,8 @@ export function Detail({ r }: { r: Item }) {
                 r[key] && (
                   <div key={key} className="point">
                     <small>
-                      {r.template === "achievement" && key === "gain" ? "已确认结果" : label}
+                      {r.template === "achievement" && key === "gain" ? "已确认结果" :
+                        key==="gain"&&["lifeDecision","sleepTrial"].includes(r.template)?"结果":label}
                     </small>
                     <p className="prose">{r[key]}</p>
                   </div>

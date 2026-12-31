@@ -459,6 +459,24 @@ header {
 .agenda-goal span { overflow-wrap:anywhere }
 .agenda-goal button { flex-shrink:0 }
 .phone-dock { display:none }
+.shell .assistant-launch { position:fixed;right:24px;bottom:22px;z-index:2;border-radius:24px;min-height:44px;box-shadow:0 5px 22px #0004 }
+.mind-input textarea { flex:1;min-width:0;min-height:52px;max-height:140px;resize:vertical }
+.mind-input button { flex:none }
+.mind { overflow-wrap:anywhere }
+.mind .mind-examples { gap:4px }
+.mind .mind-examples button { text-align:left }
+.mind textarea { min-height:76px }
+.mind summary { cursor:pointer;font-size:14px;padding:8px 0 }
+.mind .quick-item { min-width:0;gap:12px }
+.mind .quick-item select { width:100% }
+.mind-stat { display:grid;grid-template-columns:1.25fr 1fr .8fr;align-items:center;font-size:14px;font-variant-numeric:tabular-nums;gap:6px }
+.mind-stat > :not(:first-child) { text-align:right }
+.mind details .mind-stat { padding:7px 0;border-top:1px solid var(--line) }
+.trial-days { display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center;font-size:11px;gap:2px }
+.trial-days span { display:grid;gap:4px;color:var(--muted);padding:6px 0 }
+.trial-days [aria-current] { background:var(--soft);border-radius:6px;color:var(--green2) }
+@media (max-width:768px){.shell .assistant-launch { display:none }}
+@media (min-width:769px){.shell main .body { padding-bottom:94px }}
 .sync-panel { margin-bottom:var(--gap); overflow-wrap:anywhere; font-size:14px }
 .sync-panel .actions { justify-content:space-between; flex-wrap:wrap }
 @media (max-width:480px) {

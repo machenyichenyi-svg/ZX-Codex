@@ -40,6 +40,8 @@ export type Layer = {
   type:
     | "daily"
     | "focus"
+    | "assistant"
+    | "trial"
     | "habits"
     | "coach"
     | "growth"

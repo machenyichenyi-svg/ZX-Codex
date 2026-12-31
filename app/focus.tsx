@@ -3,6 +3,7 @@ import { ChartNoAxesCombined, ChevronDown, Pin, Plus, SlidersHorizontal, Target 
 import { type Item } from "./model"
 import { featured, groups, pins, tones, periodKey } from "./today"
 import { Modal, Task, useApp } from "./ui"
+import { Pulse } from "./assistant-ui"
 
 const count=(tasks:Item[])=>tasks.filter(t=>t.doneOn).length
 
@@ -112,8 +113,8 @@ export function Focus({goals,tasks}:{goals:Item[];tasks:Item[]}) {
         <button className="more" onClick={()=>add("task",{goal:active.id})}><Plus size={15}/>添加关联行动</button></div>
       {!!linked.length && <Branch key={active.id} goal={active} tasks={linked}/>}
     </div>}
-    <button className="more growth-link" onClick={()=>pop({type:"growth"})}>
+    <div className="between"><button className="more growth-link" onClick={()=>pop({type:"growth"})}>
       <ChartNoAxesCombined size={16}/>成长回顾
-    </button>
+    </button><Pulse/></div>
   </section>
 }

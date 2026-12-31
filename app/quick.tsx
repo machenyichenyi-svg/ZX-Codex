@@ -37,10 +37,10 @@ interface Speech {
   onend:()=>void
 }
 
-export function Quick({day,voice,token}:{day?:string;voice:boolean;token?:string}) {
+export function Quick({day,voice,token,initial=""}:{day?:string;voice:boolean;token?:string;initial?:string}) {
   const {book,pop,now,busy,error,save}=useApp()
   const [base,date]=useState(day||now)
-  const [text,set]=useState("")
+  const [text,set]=useState(initial)
   const [plan,preview]=useState<Proposal[]|null>(null)
   const [receipt,finish]=useState<QuickLog|null>(null)
   const [history,browse]=useState(false)
@@ -82,6 +82,7 @@ export function Quick({day,voice,token}:{day?:string;voice:boolean;token?:string
   }
   useEffect(()=>{
     if(voice) speak()
+    if(initial) submit(true,initial)
     return ()=>{const current=mic.current;mic.current=null;current?.abort()}
   },[])
   function close(){
