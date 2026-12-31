@@ -1,5 +1,5 @@
 import { Weekly } from "./progress-ui"
-import { DEFAULT_MOTTO } from "./config"
+import { Focus } from "./focus"
 import { useState } from "react"
 import { Agenda } from "./agenda-ui"
 import { orderTasks } from "./planner"
@@ -109,13 +109,14 @@ export function Home() {
         <h1>
           {greet}，{p.nick || p.name || "朋友"}
         </h1>
-        <div className="motto">{p.motto || DEFAULT_MOTTO}</div>
+        {p.motto && <div className="motto">{p.motto}</div>}
         <div className="today">
           <CalendarDays size={16} />
           {pretty(now)}
           <span>星期{"日一二三四五六"[dateOf(now).getUTCDay()]}</span>
         </div>
       </div>
+      <Focus goals={goals} tasks={tasks}/>
       <Agenda />
       <div className="stats">
         <Stat
@@ -180,16 +181,6 @@ export function Home() {
             </button>
           )}
         </section>
-        <Section title="目标拆解" action={<button className="more" onClick={()=>add("goal")}>新建目标</button>}>
-          {goals.filter(g=>g.type==="进行中").slice(0,5).map(g=>{
-            const parts = tasks.filter(t=>t.goal===g.id)
-            return <div className="agenda-goal" key={g.id}>
-              <span>{g.title}<small> · {parts.filter(t=>t.doneOn).length}/{parts.length}</small></span>
-              <button className="more" onClick={()=>add("task",{goal:g.id})}>加行动</button>
-            </div>
-          })}
-          <button className="more" onClick={()=>go("goal")}>查看全部目标 →</button>
-        </Section>
         <Section
           title="最近记录"
           action={

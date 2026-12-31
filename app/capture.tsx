@@ -10,9 +10,9 @@ const desc = (c: Change) => (c.kind === "profile" ? "个人资料" : labels[c.ki
 const stamp = (c: Change) => (c.updated ? "更新" : "新增")
 type Receipt = { before: Book; entries: Change[] }
 
-export function Capture() {
+export function Capture({initial=""}:{initial?:string}) {
   const { book, save, pop, now, busy, error, hide } = useApp()
-  const [text, set] = useState(""),
+  const [text, set] = useState(initial),
     [base, date] = useState(now),
     [skip, ignore] = useState<Set<string>>(new Set())
   const [local, hint] = useState(""),

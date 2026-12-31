@@ -29,6 +29,8 @@ import { type Book, type Field, type Kind, type Item, today, draft, insert } fro
 import type { Key } from "./vault"
 import { State, pages, Quick, Find, Day, verbs, type Page, type Layer } from "./ui"
 import { Capture } from "./capture"
+import { Quick as QuickChat, QuickButton } from "./quick"
+import { FocusSettings } from "./focus"
 import { type Session, persist, safeMessage } from "./storage"
 import { APP_NAME, LOCK_MINUTES, isPhoneApp } from "./config"
 import { AchievementEditor } from "./progress-ui"
@@ -480,7 +482,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
         <div className="phone-dock" role="navigation" aria-label="常用功能">
           <button aria-current={page==="home"?"page":undefined} onClick={()=>go("home")}><LayoutDashboard/>首页</button>
           <button aria-current={page==="goal"?"page":undefined} onClick={()=>go("goal")}><Target/>计划</button>
-          <button onClick={()=>add("task")}><Plus/>新建行动</button>
+          <QuickButton/>
           <button onClick={()=>pop({type:"daily"})}><Bell/>今日回顾</button>
           <button onClick={()=>show(true)}><Menu/>更多</button>
         </div>
@@ -493,7 +495,9 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
       </div>
       {layer?.type === "achievement" && <AchievementEditor />}
       {layer?.type === "daily" && <DailyReview />}
-      {layer?.type === "capture" && <Capture />}
+      {layer?.type === "capture" && <Capture initial={layer.text}/>}
+      {layer?.type === "focus" && <FocusSettings/>}
+      {(layer?.type === "quick" || layer?.type === "voice") && <QuickChat voice={layer.type==="voice"} day={layer.day}/>}
       {layer?.type === "training" && chosen && <TrainingWeek goal={chosen} />}
       {layer?.type === "create" && <Quick day={layer.day} />}
       {layer?.type === "search" && <Find />}

@@ -3,6 +3,7 @@ import { Modal, Task, useApp } from "./ui"
 import { daily } from "./agenda"
 import { insert, shift, today, type Item } from "./model"
 import { moveTask, notices, type Notice } from "./reminders"
+import { message as dailyMessage } from "./today"
 
 declare global {
   interface Window {
@@ -87,7 +88,7 @@ export function DailyAlert({blocked}:{blocked:boolean}) {
   useEffect(()=>{
     if (!owner) return
     let active = true
-    const list = notices(book.rows,now,time).filter(n=>n.at>Date.now())
+    const list = notices(book.rows,now,time,book.profile.tone).filter(n=>n.at>Date.now())
     const update = window.zxNotify ? window.zxNotify.update(owner,list) : Promise.resolve(scheduleWeb(owner,list))
     update.then(ok=>{
       if (active) warn(time && !ok ? "系统通知不可用，已保留应用内回顾。" : "")
@@ -159,7 +160,7 @@ export function DailyReview() {
       <small>{window.zxNotify ? "预排最近 30 个有计划的日期，打开应用时刷新。" : "网页需保持打开，后台休眠可能延迟。"} 无计划不提醒，系统通知不显示任务名。</small>
       {document.querySelector('meta[content="phone"]') && <small>iPhone 请先添加到主屏幕，从主屏幕打开并配对后再允许通知。</small>}
       {(message || error) && <p role="status" className="notice">{error || message}</p>}
-      <h3>{!items.length ? "今天没有安排" : !pending.length ? "今天的计划全部完成，做得好！" : "待完成 "+pending.length+" 项"}</h3>
+      <h3>{dailyMessage(book.profile.tone,done,items.length)}</h3>
       {pending.length>0 && <small>移到明天会保留时段并顺延截止日。重新安排可修改日期和时间。</small>}
       {pending.map(t=><div key={t.id}>
         <Task r={t}/>

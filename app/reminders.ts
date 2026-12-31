@@ -1,8 +1,9 @@
 import { dateOf, isDay, shift, type Item } from "./model.ts"
 import { overlaps } from "./agenda.ts"
+import { message } from "./today.ts"
 
 export type Notice = { at: number; body: string }
-export function notices(rows: Item[], today: string, time: string): Notice[] {
+export function notices(rows: Item[], today: string, time: string, tone=""): Notice[] {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return []
   const days = new Map<string,{ done:number; pending:number }>()
   for (const r of rows) {
@@ -16,7 +17,8 @@ export function notices(rows: Item[], today: string, time: string): Notice[] {
     const {done,pending} = days.get(day)!
     return {
       at: Date.parse(day+"T"+time+":00+08:00"),
-      body: pending ? `已完成 ${done} 项，待完成 ${pending} 项。打开今日回顾，移到明天或重新安排。`
+      body: tone && tone!=="温和＋数据" ? message(tone,done,done+pending)+(pending ? " 打开今日回顾，移到明天或重新安排。" : "")
+        : pending ? `已完成 ${done} 项，待完成 ${pending} 项。打开今日回顾，移到明天或重新安排。`
         : `今天的 ${done} 项计划全部完成！做得好，给自己留点休息时间吧。`,
     }
   })

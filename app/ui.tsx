@@ -39,6 +39,9 @@ export const pages: Record<Page, string> = {
 export type Layer = {
   type:
     | "daily"
+    | "focus"
+    | "quick"
+    | "voice"
     | "capture"
     | "training"
     | "achievement"
@@ -53,6 +56,7 @@ export type Layer = {
   day?: string
   id?: string
   draft?: Item
+  text?: string
 }
 export interface UI {
   book: Book
@@ -313,7 +317,7 @@ export function Feed({ items, limit = 24 }: { items: Item[]; limit?: number }) {
     </div>
   )
 }
-export function Task({ r }: { r: Item }) {
+export function Task({ r, timeline=false }: { r: Item; timeline?:boolean }) {
   const { view, toggle, book, busy, now } = useApp()
   const goal = book.rows.find((g) => g.id === r.goal)
   return (
@@ -337,7 +341,7 @@ export function Task({ r }: { r: Item }) {
             : !r.day
               ? "待安排"
               : stamp(r.day, now)}
-          {r.begin && (r.doneOn ? " · 计划 " + r.day + " " : " ") + r.begin + "–" + r.finish}
+          {!timeline && r.begin && (r.doneOn ? " · 计划 " + r.day + " " : " ") + r.begin + "–" + r.finish}
           {!r.doneOn && " · " + (r.stage || "未开始")}
           {goal && <span className="task-context"> · {goal.title}</span>}
         </small>

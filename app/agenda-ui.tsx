@@ -2,12 +2,15 @@ import { useState } from "react"
 import { Bell, ChevronLeft, ChevronRight, Plus } from "lucide-react"
 import { dateOf, monday, month, pretty, shift } from "./model"
 import { daily, overlaps } from "./agenda"
+import { lanes, message } from "./today"
+import { orderTasks } from "./planner"
 import { Task, useApp } from "./ui"
 
 export function Agenda() {
   const { book, now, add, edit, pop } = useApp()
   const [picked, pick] = useState("")
-  const [mode, setMode] = useState("周")
+  const [mode, setMode] = useState("日")
+  const [layout,layoutTo] = useState("时间轴")
   const day = picked || now
   const { items, done } = daily(book.rows,day)
   const first = month(day,0)
@@ -53,18 +56,30 @@ export function Agenda() {
       })}
     </div>}
     <div className="agenda-meter">
-      <span>已完成 {done} / {items.length}</span>
+      <span role="status">{day===now ? message(book.profile.tone,done,items.length) : "已完成 "+done+" / "+items.length+" 项"}</span>
       <progress value={done} max={items.length || 1} aria-label="当日完成进度"/>
-      <b>{items.length ? Math.round(done/items.length*100)+"%" : "—"}</b>
+      {items.length>0 && (day!==now || book.profile.tone!=="数据") && <b>{Math.round(done/items.length*100)}%</b>}
     </div>
-    {items.map(t=><div key={t.id} className="agenda-row">
+    <div className="layout-picker">
+      <div className="agenda-switch">
+        {["时间轴","清单","四象限"].map(v=><button key={v} aria-pressed={layout===v} onClick={()=>layoutTo(v)}>{v}</button>)}
+      </div>
+    </div>
+    {layout==="四象限" ? <div className="today-lanes">
+      {lanes(items).map(([name,rows])=><section key={name}>
+        <h3>{name} · {rows.length}</h3>
+        {rows.map(r=><Task key={r.id} r={r}/>)}
+      </section>)}
+    </div> : layout==="清单" ? items.slice().sort(orderTasks).map(t=><Task key={t.id} r={t}/>)
+      : items.map(t=><div key={t.id} className="agenda-row">
       <div>{t.begin || "待定"}<small>{t.finish}</small>
         {items.some(x=>overlaps(t,x)) && <small className="warn">冲突</small>}
       </div>
-      <Task r={t}/>
+      <Task r={t} timeline/>
     </div>)}
     <div className="actions agenda-actions">
-      <button className="primary" onClick={()=>add("task",{},day)}><Plus size={16}/>新建行动</button>
+      <button className="primary" onClick={()=>pop({type:"quick",day})}><Plus size={16}/>快记</button>
+      <button className="soft" onClick={()=>add("task",{},day)}>新建行动</button>
       <button className="soft" onClick={()=>pop({type:"day",day})}>当日记录</button>
       {day<=now && <button className="soft" onClick={reflect}>{review ? "编辑日复盘" : "写日复盘"}</button>}
     </div>

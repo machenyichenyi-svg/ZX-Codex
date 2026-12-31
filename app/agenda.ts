@@ -14,7 +14,7 @@ export function overlaps(a: Item, b: Item) {
 
 export const modes = ["每天","工作日","每周","每月","自定义"]
 
-function distinct(rows: Item[], candidates: Item[]) {
+export function distinct(rows: Item[], candidates: Item[]) {
   const key = (t: Item) => JSON.stringify([t.goal || "", t.day, t.title.trim(), t.begin || "", t.finish || ""])
   const seen = new Set(rows.filter(r=>r.kind==="task").map(key))
   return candidates.filter(t=>{
