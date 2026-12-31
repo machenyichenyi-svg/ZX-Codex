@@ -42,6 +42,8 @@ export type Layer = {
     | "focus"
     | "habits"
     | "coach"
+    | "growth"
+    | "retry"
     | "quick"
     | "voice"
     | "capture"

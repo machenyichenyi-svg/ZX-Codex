@@ -3,6 +3,7 @@ import { ArrowRight, CalendarClock, ChevronRight, Clock3, MessageCircle, Plus, X
 import { dateOf, isDay, shift, type Item } from "./model"
 import { describe } from "./quick-entry"
 import { Modal, useApp } from "./ui"
+import { backlog, causes, reasonValid, reflectOn, retryPlan, type Reflection } from "./reflection"
 import { boundary, checkDraft, confirmDraft, current, generate, localTime, negotiate,
   overBudget, patterns, remember, risks, suggestion, type Choice, type Routine } from "./coach"
 
@@ -13,18 +14,22 @@ export function CoachBar({day,onScheduled}:{day:string;onScheduled:(day:string)=
   const {book,now,pop,hide}=useApp()
   const [ignored,ignore]=useState("")
   const at=localTime()
+  const history=useMemo(()=>backlog(book,now),[book,now])
+  const ask=day===now&&history.prompt
   const conflict=useMemo(()=>day>=now ? risks(book,day)[0] : undefined,[book,day,now])
   const habit=useMemo(()=>day===now ? suggestion(book,now) : undefined,[book,day,now])
   const budget=!hide && day===now && overBudget(book,day)
   const proposal=useMemo(()=>generate(book,day,now,at).items[0],[book,day,now,at])
   const interval=proposal ? proposal.row.begin+"–"+proposal.row.finish : ""
-  const promptId=day+":"+(conflict?.row.id??habit?.title??(budget?"budget":proposal?.row.goal))
-  const prompt=conflict ? "「"+conflict.row.title+"」"+conflict.reason+
+  const promptId=day+":"+(ask?"retry":conflict?.row.id??habit?.title??(budget?"budget":proposal?.row.goal))
+  const prompt=ask ? "过去 "+history.days+" 天每天都有行动没做完。是什么影响了安排？" :
+    conflict ? "「"+conflict.row.title+"」"+conflict.reason+
       (proposal?.before?.id===conflict.row.id ? "，改到 "+interval+" 吗？" : "，没有合适空档。") :
     habit ? "近 14 天有 "+habit.count+" 天安排了「"+habit.title+"」，要记为固定习惯吗？" :
     budget ? "今天的支出已超过日常参考值。今天是例外，还是需要调整习惯？" :
     proposal ? interval+" 有空，要安排「"+proposal.row.title+"」吗？" : ""
   const open=()=>pop({type:"coach",day,onScheduled})
+  const retry=()=>pop({type:"retry",onScheduled})
   const habits=()=>pop({type:"habits",day})
   return <div className="coach-bar">
     <div className="between">
@@ -34,10 +39,10 @@ export function CoachBar({day,onScheduled}:{day:string;onScheduled:(day:string)=
     {prompt && ignored!==promptId && <div className="coach-tip">
       <div>{prompt}</div>
       <div className="actions">
-        <button className="more" onClick={conflict?open:habit||budget?habits:open}>
-          {conflict?"讨论调整":habit?"查看习惯":budget?"调整参考值":"查看草案"}<ChevronRight size={15}/>
+        <button className="more" onClick={ask?retry:conflict?open:habit||budget?habits:open}>
+          {ask?"聊聊原因":conflict?"讨论调整":habit?"查看习惯":budget?"调整参考值":"查看草案"}<ChevronRight size={15}/>
         </button>
-        <button className="more" onClick={()=>ignore(promptId)}>{!conflict&&!habit&&budget?"今天例外":"暂不调整"}</button>
+        <button className="more" onClick={()=>ignore(promptId)}>{!ask&&!conflict&&!habit&&budget?"今天例外":"暂不调整"}</button>
       </div>
     </div>}
   </div>
@@ -115,10 +120,44 @@ export function Habits(){
   </Modal>
 }
 
-export function Coach({initial,onScheduled}:{initial:string;onScheduled?:(day:string)=>void}){
+export function Retry({onScheduled}:{onScheduled?:(day:string)=>void}){
+  const {book,now,pop,save,error,busy}=useApp()
+  const {tasks}=backlog(book,now)
+  const [input,set]=useState<Reflection>({id:tasks[0]?.id||"",category:"",detail:""})
+  const [preview,show]=useState(false)
+  const allowed=reasonValid(input)&&tasks.some(t=>t.id===input.id)
+  const [warning,warn]=useState("")
+  async function record(){
+    try{
+      if(await save(reflectOn(book,now,localTime(),input,[]),"原因已存入事件复盘")) pop(null)
+    }catch(e){warn((e as Error).message)}
+  }
+  if(preview) return <Coach initial={shift(now,1)} onScheduled={onScheduled} reflection={input} back={()=>show(false)}/>
+  return <Modal title="聊聊原因">
+    <div className="quick-chat stack">
+      <label>近 14 天未完成的行动<select value={input.id} onChange={e=>set({...input,id:e.target.value})}>
+        {tasks.map(t=><option key={t.id} value={t.id}>{t.day} {t.begin} · {t.title}</option>)}
+      </select></label>
+      <div className="reply">这次主要是什么影响了安排？</div>
+      <div className="actions">{causes.map(category=><button key={category} aria-pressed={input.category===category}
+        className={input.category===category?"primary":"soft"} onClick={()=>set({...input,category})}>{category}</button>)}</div>
+      <label>补充原因{input.category==="其他"?"":"（可选）"}<input maxLength={160} value={input.detail}
+        onChange={e=>set({...input,detail:e.target.value})}/></label>
+      <small>只记录或确认改期后，原因会保存在事件复盘中。</small>
+    </div>
+    <div className="dialog-foot quick-foot">
+      {(error||warning)&&<small role="alert" className="error">{error||warning}</small>}
+      <button className="soft" disabled={!allowed||busy} onClick={record}>只记录原因</button>
+      <button className="primary" disabled={!allowed||busy} onClick={()=>show(true)}>看看建议</button>
+    </div>
+  </Modal>
+}
+
+export function Coach({initial,onScheduled,reflection,back}:{initial:string;onScheduled?:(day:string)=>void;reflection?:Reflection;back?:()=>void}){
   const {book,now,busy,save,pop,error,add}=useApp()
   const [day,pick]=useState(initial<now?now:initial)
-  const [draft,set]=useState(()=>generate(book,day,now,localTime()))
+  const plan=(d:string)=>reflection?retryPlan(book,now,d,localTime(),reflection):generate(book,d,now,localTime())
+  const [draft,set]=useState(()=>plan(day))
   const [warning,warn]=useState("")
   const [dirty,touch]=useState(false)
   const [chat,select]=useState(-1)
@@ -132,7 +171,7 @@ export function Coach({initial,onScheduled}:{initial:string;onScheduled?:(day:st
   function discuss(i:number){select(i);say("");reply([])}
   function refresh(d:string){
     if(!isDay(d)||d<now||!approved()) return
-    pick(d);set(generate(book,d,now,localTime()));touch(false);discuss(-1);warn("")
+    pick(d);set(plan(d));touch(false);discuss(-1);warn("")
   }
   function adjust(next:Choice[]){
     set({...draft,items:next});touch(true);warn("")
@@ -154,16 +193,18 @@ export function Coach({initial,onScheduled}:{initial:string;onScheduled?:(day:st
   async function submit(){
     try{
       if(items.some(p=>boundary(p.row,r))&&!confirm("手动调整的时段与作息冲突，仍按草案保存？")) return
-      const next=confirmDraft(book,items,now,localTime())
-      if(await save(next,"已保存 "+items.length+" 项安排")){
+      const next=reflection?reflectOn(book,now,localTime(),reflection,items):confirmDraft(book,items,now,localTime())
+      if(await save(next,reflection?"已改期并记录原因":"已保存 "+items.length+" 项安排")){
         onScheduled?.(day===now?"":day)
         pop(null)
       }
     }catch(e){warn((e as Error).message)}
   }
   const tomorrow=shift(now,1)
-  return <Modal title="智能排程" onExit={close}>
+  return <Modal title={reflection?"调整建议":"智能排程"} onExit={close}>
     <div className="quick-chat stack coach-body">
+      {reflection && <div className="between"><small>{reflection.category} · 确认后将记录原因</small>
+        <button className="more" onClick={()=>{if(approved()) back?.()}}>返回修改原因</button></div>}
       <div className="actions">
         {[now,tomorrow].map((d,i)=><button key={d} className={d===day?"primary":"soft"} onClick={()=>refresh(d)}>{i?"明天":"今天"}</button>)}
         <input type="date" min={now} max="9998-12-31" aria-label="排程日期" value={day} onChange={e=>refresh(e.target.value)}/>
@@ -175,7 +216,7 @@ export function Coach({initial,onScheduled}:{initial:string;onScheduled?:(day:st
       {!items.length && dirty && <small>已移除所有建议，原计划未变。</small>}
       {!items.length && <div className="actions">
         <button className="soft" onClick={()=>refresh(day)}>重新生成</button>
-        <button className="more" onClick={()=>add("goal")}>新建目标</button>
+        {!reflection&&<button className="more" onClick={()=>add("goal")}>新建目标</button>}
       </div>}
       {items.map(({row,before,reason},i)=><div className="quick-item" key={i}>
         <div className="coach-line"><small>{reason}</small>

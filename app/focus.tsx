@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ChevronDown, Pin, Plus, SlidersHorizontal, Target } from "lucide-react"
+import { ChartNoAxesCombined, ChevronDown, Pin, Plus, SlidersHorizontal, Target } from "lucide-react"
 import { type Item } from "./model"
 import { featured, groups, pins, tones, periodKey } from "./today"
 import { Modal, Task, useApp } from "./ui"
@@ -112,5 +112,8 @@ export function Focus({goals,tasks}:{goals:Item[];tasks:Item[]}) {
         <button className="more" onClick={()=>add("task",{goal:active.id})}><Plus size={15}/>添加关联行动</button></div>
       {!!linked.length && <Branch key={active.id} goal={active} tasks={linked}/>}
     </div>}
+    <button className="more growth-link" onClick={()=>pop({type:"growth"})}>
+      <ChartNoAxesCombined size={16}/>成长回顾
+    </button>
   </section>
 }

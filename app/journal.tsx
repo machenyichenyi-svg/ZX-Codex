@@ -31,7 +31,8 @@ import { State, pages, Quick, Find, Day, verbs, type Page, type Layer } from "./
 import { Capture } from "./capture"
 import { Quick as QuickChat, QuickButton } from "./quick"
 import { FocusSettings } from "./focus"
-import { Coach, Habits } from "./coach-ui"
+import { Coach, Habits, Retry } from "./coach-ui"
+import { Growth } from "./growth"
 import { type Session, persist, safeMessage } from "./storage"
 import { APP_NAME, LOCK_MINUTES, isPhoneApp } from "./config"
 import { AchievementEditor } from "./progress-ui"
@@ -499,6 +500,8 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
       {layer?.type === "capture" && <Capture initial={layer.text}/>}
       {layer?.type === "focus" && <FocusSettings/>}
       {layer?.type === "coach" && <Coach initial={layer.day||now} onScheduled={layer.onScheduled}/>}
+      {layer?.type === "retry" && <Retry onScheduled={layer.onScheduled}/>}
+      {layer?.type === "growth" && <Growth/>}
       {layer?.type === "habits" && <Habits/>}
       {(layer?.type === "quick" || layer?.type === "voice") && <QuickChat voice={layer.type==="voice"} day={layer.day} token={session.link?.token}/>}
       {layer?.type === "training" && chosen && <TrainingWeek goal={chosen} />}

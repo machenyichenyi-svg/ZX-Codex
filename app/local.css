@@ -555,6 +555,17 @@ header {
 .quick-item select { text-overflow:ellipsis }
 .quick-chat .quick-item { overflow-wrap:anywhere }
 .coach-bar { margin:10px 0 16px }
+.growth-link { margin-top:10px;min-height:36px }
+.growth section { display:grid;gap:8px;min-width:0 }
+.growth section + section { border-top:1px solid var(--line);padding-top:16px }
+.growth .actions button { padding:8px 12px }
+.growth .growth-row { display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:6px;align-items:baseline;font-size:14px;font-variant-numeric:tabular-nums }
+.growth .growth-row > * { min-width:0;overflow-wrap:anywhere }
+.growth .growth-row > :not(:first-child) { text-align:right }
+.growth .growth-row > :last-child { color:var(--muted) }
+.growth summary { cursor:pointer;list-style:none;padding:8px 0 }
+.growth summary progress { width:100%;height:6px;margin:7px 0;accent-color:var(--green) }
+.growth .more { display:flex;text-align:left;overflow-wrap:anywhere }
 .coach-bar .more { display:inline-flex;align-items:center;gap:6px;min-height:36px }
 .coach-tip { padding:11px 14px 6px;background:var(--soft);border-radius:11px;overflow-wrap:anywhere;color:var(--ink2);font-size:14px;line-height:1.65 }
 .coach-tip .actions { justify-content:space-between;flex-wrap:wrap }

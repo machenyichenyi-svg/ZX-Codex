@@ -103,7 +103,7 @@ export function risks(book:Book,day:string){
 }
 
 // 按本地自然日内的分钟寻找连续空档。只有开始时刻的行动预留一个默认时段，不回写推测的结束时间。
-function slot(book:Book,row:Item,used:Item[],now:string,at:string,length:number,lower=0,upper=1440){
+export function slot(book:Book,row:Item,used:Item[],now:string,at:string,length:number,lower=0,upper=1440){
   const r=current(book)
   let start=Math.max(lower,min(r.start),row.day===now?Math.ceil(min(at)/5)*5:0)
   const end=Math.min(upper,min(r.end),row.day===row.due&&row.deadline?min(row.deadline):1440)
