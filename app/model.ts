@@ -22,6 +22,8 @@ export interface Book {
   rows: Item[]
   receipts?: string[]
   imports?: string[]
+  quickHistory?: import("./quick-entry.ts").QuickLog[]
+  quickHistoryOff?: boolean
 }
 export const labels: Record<Kind, string> = {
   body: "身体数据",
@@ -360,6 +362,19 @@ export function parseBook(s: string): Book {
   const b = JSON.parse(s)
   const ids = new Set()
   if (![1,2].includes(b?.schema) || !fields(b.profile) || !Array.isArray(b.rows)) throw Error("格式错误")
+  if (b.quickHistoryOff!==undefined && typeof b.quickHistoryOff!=="boolean") throw Error("快记偏好格式错误")
+  if (b.quickHistory!==undefined) {
+    if(!Array.isArray(b.quickHistory)) throw Error("快记历史格式错误")
+    for(const log of b.quickHistory) {
+      if(!log || typeof log.id!=="string" || !isDay(log.day) || typeof log.text!=="string" ||
+        !Array.isArray(log.changes) || !log.changes.length) throw Error("快记历史格式错误")
+      for(const change of log.changes) {
+        if(!change || !fields(change.after) || !change.after.id ||
+          (change.before!==undefined && (!fields(change.before) || change.before.id!==change.after.id)))
+          throw Error("快记记录格式错误")
+      }
+    }
+  }
   if (b.schema === 2 && (typeof b.archiveId !== "string" ||
       !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(b.archiveId)))
     throw Error("档案编号错误")

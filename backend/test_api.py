@@ -2,6 +2,7 @@
 import os
 import secrets
 import unittest
+from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -10,6 +11,19 @@ from api import create_app, migrate
 
 
 class SyncTest(unittest.TestCase):
+    def test_quick_ai_requires_session_and_consent(self):
+        path="/v1/quick-normalize"
+        payload={"text":"明早读书","consent":True}
+        with patch.dict(os.environ,ZX_QUICK_MODEL="fixture"), patch("api.httpx.post") as post:
+            self.assertEqual(self.api.post(path,json=payload).status_code,401)
+            self.assertEqual(self.api.post(path,json={**payload,"consent":False},headers=self.pc).status_code,422)
+            post.assert_not_called()
+            post.return_value.json.return_value={"response":"明天早上读书"}
+            self.assertEqual(self.api.post(path,json=payload,headers=self.pc).json(),{"text":"明天早上读书"})
+            self.assertNotIn(self.pc["Authorization"],str(post.call_args))
+            post.return_value.json.return_value={}
+            self.assertEqual(self.api.post(path,json=payload,headers=self.pc).status_code,503)
+
     @classmethod
     def setUpClass(cls):
         url = os.environ["ZX_TEST_DATABASE_URL"]

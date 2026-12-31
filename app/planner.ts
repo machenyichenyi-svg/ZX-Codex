@@ -13,10 +13,10 @@ export function orderTasks(a: Item,b: Item) {
 }
 export function taskError(r: Item) {
   if ([r.begin,r.finish,r.deadline].some(t=>t && !/^([01]\d|2[0-3]):[0-5]\d$/.test(t))) return "时间格式应为时:分。"
-  if ((r.begin || r.finish) && (!r.day || !r.begin || !r.finish || r.begin >= r.finish))
+  if ((r.begin || r.finish) && (!r.day || !r.begin || (!r.finish ? r.timeMode!=="point" : r.begin >= r.finish)))
     return "请填写计划日期和完整时段，结束时间须晚于开始时间。"
   if (r.deadline && !r.due) return "请填写截止日期。"
-  if (r.due && (r.due < r.day || (r.due === r.day && r.deadline && r.deadline < r.finish)))
+  if (r.due && (r.due < r.day || (r.due === r.day && r.deadline && r.deadline < (r.finish || r.begin))))
     return "截止时间不能早于计划结束时间。"
   return ""
 }

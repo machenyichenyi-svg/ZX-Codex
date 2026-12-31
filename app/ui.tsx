@@ -341,7 +341,7 @@ export function Task({ r, timeline=false }: { r: Item; timeline?:boolean }) {
             : !r.day
               ? "待安排"
               : stamp(r.day, now)}
-          {!timeline && r.begin && (r.doneOn ? " · 计划 " + r.day + " " : " ") + r.begin + "–" + r.finish}
+          {!timeline && (r.begin || r.slot) && (r.doneOn ? " · 计划 " + r.day + " " : " ") + (r.begin || r.slot) + (r.finish ? "–" + r.finish : "")}
           {!r.doneOn && " · " + (r.stage || "未开始")}
           {goal && <span className="task-context"> · {goal.title}</span>}
         </small>

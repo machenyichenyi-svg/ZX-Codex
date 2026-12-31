@@ -1,21 +1,24 @@
 import { dateOf, draft, isDay, month, prepare, shift, type Item } from "./model.ts"
 import { orderTasks, taskError } from "./planner.ts"
 
+const periods:Record<string,string>={凌晨:"00:00",早上:"06:00",上午:"09:00",中午:"12:00",下午:"13:00",晚上:"18:00"}
+function sortTime(item:Item) { return item.begin || periods[item.slot] || "24:00" }
 export function daily(rows: Item[], day: string) {
   const items = rows.filter(r => r.kind === "task" && r.day === day)
-    .sort((a,b) => (a.begin || "24:00").localeCompare(b.begin || "24:00") || orderTasks(a,b))
+    .sort((a,b) => sortTime(a).localeCompare(sortTime(b)) || orderTasks(a,b))
   return { items, done: items.filter(r => r.doneOn).length }
 }
 
 export function overlaps(a: Item, b: Item) {
-  return !!(a.id !== b.id && b.kind === "task" && a.day && a.day === b.day &&
-    a.begin && a.finish && b.begin && b.finish && a.begin < b.finish && b.begin < a.finish)
+  if(a.id===b.id || b.kind!=="task" || !a.day || a.day!==b.day || !a.begin || !b.begin) return false
+  if(a.begin===b.begin) return true
+  return a.begin<b.begin ? !!a.finish && b.begin<a.finish : !!b.finish && a.begin<b.finish
 }
 
 export const modes = ["每天","工作日","每周","每月","自定义"]
 
 export function distinct(rows: Item[], candidates: Item[]) {
-  const key = (t: Item) => JSON.stringify([t.goal || "", t.day, t.title.trim(), t.begin || "", t.finish || ""])
+  const key = (t: Item) => JSON.stringify([t.goal || "", t.day, t.title.trim(), t.begin || t.slot || "", t.finish || ""])
   const seen = new Set(rows.filter(r=>r.kind==="task").map(key))
   return candidates.filter(t=>{
     const k = key(t)

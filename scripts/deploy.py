@@ -51,7 +51,7 @@ def probe(base):
     client=build_opener(ProxyHandler({}),NoRedirect())
     for path,status,expected in (
         ("/live",200,{"status":"ok"}),("/health",200,{"status":"ok"}),
-        ("/version",200,{"version":"2.4.0"}),
+        ("/version",200,{"version":"2.4.1"}),
         ("/",200,b'<meta name="zx-sync" content="cloud">'),
         ("/v1/plans",401,None),("/docs",404,None)):
         try:

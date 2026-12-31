@@ -61,7 +61,7 @@ const numeral=(s:string)=>{
 
 const clock=/^(凌晨|早上|上午|中午|下午|晚上)?\s*(\d{1,2}|[零一二两三四五六七八九十]{1,3})(?:[:：](\d{1,2})|[点时](半|(?:\d{1,2}|[零一二三四五六七八九十]{1,3})分)?)/
 
-function readTime(text:string,period="") {
+export function readTime(text:string,period="") {
   const m=clock.exec(text)
   if(!m) return
   period=m[1]||period

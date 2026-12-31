@@ -545,6 +545,15 @@ header {
 .quick-item input,.quick-item select { width:100%;font-size:15px }
 .quick-foot { flex-wrap:wrap }
 .quick-foot .error { width:100%;margin:0 }
+.quick-chat .more { display:inline-flex;gap:5px;align-items:center;min-height:36px }
+.quick-chat .between { flex-wrap:wrap;gap:6px }
+.quick-log { border-bottom:1px solid var(--line);overflow-wrap:anywhere }
+.quick-log summary { cursor:pointer;padding:14px 0;white-space:pre-wrap }
+.quick-log-items,.quick-diff { display:grid;gap:10px;overflow-wrap:anywhere;font-size:14px;line-height:1.7 }
+.quick-log-items > div,.quick-diff { padding:12px 14px;background:var(--wash);border-radius:10px }
+.quick-diff > div { color:var(--green2) }
+.quick-item select { text-overflow:ellipsis }
+.quick-chat .quick-item { overflow-wrap:anywhere }
 @media(max-width:620px){
   .focus-grid,.today-lanes { grid-template-columns:minmax(0,1fr);gap:8px }
   .focus-card { padding:11px 13px;gap:7px }

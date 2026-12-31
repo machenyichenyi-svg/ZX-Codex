@@ -497,7 +497,7 @@ export default function Journal({ initial, leave }: { initial: Session; leave: (
       {layer?.type === "daily" && <DailyReview />}
       {layer?.type === "capture" && <Capture initial={layer.text}/>}
       {layer?.type === "focus" && <FocusSettings/>}
-      {(layer?.type === "quick" || layer?.type === "voice") && <QuickChat voice={layer.type==="voice"} day={layer.day}/>}
+      {(layer?.type === "quick" || layer?.type === "voice") && <QuickChat voice={layer.type==="voice"} day={layer.day} token={session.link?.token}/>}
       {layer?.type === "training" && chosen && <TrainingWeek goal={chosen} />}
       {layer?.type === "create" && <Quick day={layer.day} />}
       {layer?.type === "search" && <Find />}

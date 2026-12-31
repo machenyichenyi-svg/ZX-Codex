@@ -72,7 +72,7 @@ export function Agenda() {
       </section>)}
     </div> : layout==="清单" ? items.slice().sort(orderTasks).map(t=><Task key={t.id} r={t}/>)
       : items.map(t=><div key={t.id} className="agenda-row">
-      <div>{t.begin || "待定"}<small>{t.finish}</small>
+      <div>{t.begin || t.slot || "待定"}<small>{t.finish}</small>
         {items.some(x=>overlaps(t,x)) && <small className="warn">冲突</small>}
       </div>
       <Task r={t} timeline/>
