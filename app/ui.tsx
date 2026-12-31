@@ -40,6 +40,8 @@ export type Layer = {
   type:
     | "daily"
     | "focus"
+    | "habits"
+    | "coach"
     | "quick"
     | "voice"
     | "capture"
@@ -54,6 +56,7 @@ export type Layer = {
     | "resume"
     | "edit"
   day?: string
+  onScheduled?: (day:string) => void
   id?: string
   draft?: Item
   text?: string

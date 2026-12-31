@@ -5,6 +5,7 @@ import { daily, overlaps } from "./agenda"
 import { lanes, message } from "./today"
 import { orderTasks } from "./planner"
 import { Task, useApp } from "./ui"
+import { CoachBar } from "./coach-ui"
 
 export function Agenda() {
   const { book, now, add, edit, pop } = useApp()
@@ -60,6 +61,7 @@ export function Agenda() {
       <progress value={done} max={items.length || 1} aria-label="当日完成进度"/>
       {items.length>0 && (day!==now || book.profile.tone!=="数据") && <b>{Math.round(done/items.length*100)}%</b>}
     </div>
+    <CoachBar day={day} onScheduled={pick}/>
     <div className="layout-picker">
       <div className="agenda-switch">
         {["时间轴","清单","四象限"].map(v=><button key={v} aria-pressed={layout===v} onClick={()=>layoutTo(v)}>{v}</button>)}

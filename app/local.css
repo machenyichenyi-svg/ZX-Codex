@@ -554,6 +554,26 @@ header {
 .quick-diff > div { color:var(--green2) }
 .quick-item select { text-overflow:ellipsis }
 .quick-chat .quick-item { overflow-wrap:anywhere }
+.coach-bar { margin:10px 0 16px }
+.coach-bar .more { display:inline-flex;align-items:center;gap:6px;min-height:36px }
+.coach-tip { padding:11px 14px 6px;background:var(--soft);border-radius:11px;overflow-wrap:anywhere;color:var(--ink2);font-size:14px;line-height:1.65 }
+.coach-tip .actions { justify-content:space-between;flex-wrap:wrap }
+.coach-tip .actions button:last-child { color:var(--muted) }
+.coach-body { gap:14px;overflow-wrap:anywhere }
+.coach-body label:not(.rowcheck) { display:grid;gap:6px;min-width:0;color:var(--muted);font-size:13px }
+.coach-body input { min-width:0;width:100%;max-width:100%;font-size:16px }
+.coach-body summary { cursor:pointer;padding:10px 0 }
+.coach-line { display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0 }
+.coach-line button { flex:none }
+.coach-days { display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px }
+.coach-days button { min-height:38px;border-radius:8px;color:var(--muted);background:var(--wash) }
+.coach-days button[aria-pressed=true] { color:var(--green2);background:var(--soft) }
+.coach-history { padding:12px 0;border-top:1px solid var(--line);font-size:14px }
+.habit-summary { display:grid;gap:4px;margin-top:7px;color:var(--muted) }
+.coach-chat,.coach-chat .stack { gap:8px }
+.coach-chat .actions { gap:5px }
+.coach-chat .actions button { padding:6px 9px;font-size:13px }
+.coach-chat .reply,.coach-chat .sent { padding:10px 12px }
 @media(max-width:620px){
   .focus-grid,.today-lanes { grid-template-columns:minmax(0,1fr);gap:8px }
   .focus-card { padding:11px 13px;gap:7px }
